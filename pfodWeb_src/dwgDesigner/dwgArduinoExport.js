@@ -214,6 +214,21 @@ const DwgArduinoExport = (() => {
       && EXPORT_REFERENCE_ONLY_TYPES.indexOf(item.type) === -1;
   }
 
+  /// Escapes user text for the inside of a generated C++ "..." string literal
+  /// (same rules as generateCode.js's _cppStr): \ -> \\, " -> \", newline ->
+  /// the two characters \n, and \r dropped. Without this a raw CR, a " or a
+  /// trailing \ (which turns the closing quote into \") breaks the literal and
+  /// the sketch does not compile.
+  /// @param {string} s  user text (label text, units, prompt)
+  /// @returns {string} text safe between the quotes of a C++ string literal
+  function _cppStr(s) {
+    return (s || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g,  '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '');
+  }
+
   /// Append `.idx(idxName)` when idxName is set — pfodWebDesigner's own
   /// addIdx() helper, ported verbatim.
   /// @param {string} code
@@ -284,7 +299,7 @@ const DwgArduinoExport = (() => {
 
       case 'label': {
         let code = _addIdx('dwgsPtr->label()', item.idxName);
-        const text = (item.text || '').replace(/\n/g, '\\n');
+        const text = _cppStr(item.text);
         code += '.color(' + color + ').text("' + text + '")';
         if (item.fontSize) code += '.fontSize(' + item.fontSize + ')';
         if (item.bold === true) code += '.bold()';
@@ -294,7 +309,7 @@ const DwgArduinoExport = (() => {
         code += item.align === 'left' ? '.left()' : (item.align === 'right' ? '.right()' : '.center()');
         // value/decimals/units: optional label-only suffix — see
         // dwgWireEncoder.js's own _appendFormattedValue doc.
-        if (item.units !== undefined && item.units !== '') code += '.units("' + item.units + '")';
+        if (item.units !== undefined && item.units !== '') code += '.units("' + _cppStr(item.units) + '")';
         if (item.decimals !== undefined && item.decimals !== '') code += '.decimals(' + item.decimals + ')';
         if (item.value !== undefined && item.value !== '') code += '.value(' + item.value + ')';
         return code + '.send();';
@@ -302,7 +317,7 @@ const DwgArduinoExport = (() => {
 
       case 'value': {
         let code = _addIdx('dwgsPtr->label()', item.idxName);
-        const text = (item.text || '').replace(/\n/g, '\\n');
+        const text = _cppStr(item.text);
         code += '.color(' + color + ').text("' + text + '")';
         if (item.fontSize) code += '.fontSize(' + item.fontSize + ')';
         if (item.bold === true) code += '.bold()';
@@ -312,7 +327,7 @@ const DwgArduinoExport = (() => {
         code += item.align === 'left' ? '.left()' : (item.align === 'right' ? '.right()' : '.center()');
         const intValue = _convertOffset(item.intValue);
         code += '.intValue(' + intValue + ')';
-        if (item.units) code += '.units("' + item.units + '")';
+        if (item.units) code += '.units("' + _cppStr(item.units) + '")';
         if (item.max !== undefined) code += '.maxValue(' + item.max + ')';
         if (item.min !== undefined) code += '.minValue(' + item.min + ')';
         if (item.displayMax !== undefined) code += '.displayMax(' + item.displayMax + ')';
@@ -376,7 +391,7 @@ const DwgArduinoExport = (() => {
       }
 
       case 'touchActionInput': {
-        let code = 'dwgsPtr->touchActionInput().cmd(' + item.cmdName + ').prompt("' + (item.prompt || '') + '")';
+        let code = 'dwgsPtr->touchActionInput().cmd(' + item.cmdName + ').prompt("' + _cppStr(item.prompt) + '")';
         if (item.idxName) code += '.textIdx(' + item.idxName + ')';
         if (item.fontSize !== undefined && item.fontSize !== null) code += '.fontSize(' + item.fontSize + ')';
         if (item.color !== undefined && item.color !== null) code += '.color(' + _convertColor(item.color) + ')';
@@ -453,7 +468,14 @@ const DwgArduinoExport = (() => {
       // virtual: the menu calls init() through a Dwg_<name>& returned by
       // get_dwg_<name>(), so a subclass's own init() only runs if this
       // dispatches.  Non-virtual silently ran the base version instead.
-      '    virtual void init();\n' +
+      // Takes the ONE priming parser passed down the whole init tree (no
+      // init() creates its own pfodParser -- see init_pfodMainMenu()).
+      '    // init() primes this dwg (fixes its pfodAutoIdx values) by sending it once to\n' +
+      '    // primingParser, muted with setStream(NULL) for the duration and then restored,\n' +
+      '    // and passes the same parser to its inserted dwgs.\n' +
+      '    // Subclasses overriding init() must use this same signature (mark it override)\n' +
+      '    // and chain with Dwg_' + name + '::init(primingParser).\n' +
+      '    virtual void init(pfodParser& primingParser);\n' +
       '    bool sendDwg(); // returns true if dwg sent else false i.e. not this dwg\'s loadCmd\n' +
       '    bool processDwgCmds(); // return true if handled else false\n' +
       '    void sendFullDrawing();\n' +
@@ -501,7 +523,7 @@ const DwgArduinoExport = (() => {
       '//     My' + name + ' my' + name + ';\n' +
       '//     Dwg_' + name + '& get_dwg_' + name + '() { return my' + name + '; }\n' +
       '// The unused default instance then never has init() called on it, so it\n' +
-      '// never registers with the parser and never allocates its pfodDwgs.\n' +
+      '// never registers with the parser.\n' +
       'Dwg_' + name + '& get_dwg_' + name + '();\n' +
       'extern Dwg_' + name + ' dwg_' + name + '; // the default instance\n' +
       '#endif\n' +
@@ -596,7 +618,7 @@ const DwgArduinoExport = (() => {
       '  initialized = false;\n' +
       '  dwgRefresh_ms = ' + refreshMs + ';\n' +
       '}\n\n' +
-      'void Dwg_' + name + '::init() {\n' +
+      'void Dwg_' + name + '::init(pfodParser& primingParser) {\n' +
       '  if (initialized) {\n' +
       '    return;\n' +
       '  }\n' +
@@ -608,44 +630,40 @@ const DwgArduinoExport = (() => {
       '  pfodDrawing::init();\n';
     // Prime the auto-assigned identifiers, BEFORE the inserted drawings.
     //
-    // pfodAutoIdx / pfodAutoCmd hand out their value on FIRST USE, so
-    // without this a drawing's idx and cmd depend on the order the client
-    // happens to ask for things -- different across runs, and different
-    // between two clients connecting in a different order. Sending the
-    // drawing once at boot fixes them, and it goes nowhere: a
-    // default-constructed pfodParser has io == NULL, so every write() is a
-    // silent no-op.
+    // pfodAutoIdx hands out its value on FIRST SEND (pfodAutoCmd gets its
+    // cN in its constructor), so without this a drawing's idx values depend
+    // on the order the client happens to ask for things. Sending the
+    // drawing once at boot fixes them. It is sent through the ONE priming
+    // parser passed down the init tree -- no init() creates its own
+    // pfodParser (296 bytes of stack each on AVR, nested parent -> child,
+    // which exhausted an UNO's RAM). The parser is muted with
+    // setStream(NULL) while priming, so passing a connected parser never
+    // sends priming output to the client, then its stream is restored.
     //
     // Ahead of the children, not after them, so the numbering follows the
     // nesting: this drawing takes its own idx values first, and everything
     // it inserts gets higher ones. Init order then reads the same way the
     // drawing does.
+    code += '  // Primes this dwg\'s pfodAutoIdx values by sending it once to primingParser,\n' +
+      '  // muted with setStream(NULL) so nothing reaches a client, then the stream is restored.\n';
     if (insertedDwgNames.length > 0) {
-      code += '  // Forces this dwg\'s own pfodAutoIdx/pfodAutoCmd to a fixed,\n' +
-        '  // deterministic value at boot instead of leaving it lazily assigned by\n' +
-        '  // client request order -- sent to a local discard sink\n' +
-        '  // (default-constructed pfodParser leaves io=NULL, so its write()s\n' +
-        '  // silently no-op), never a real client. Runs BEFORE the drawings\n' +
-        '  // inserted below, so this dwg takes the lower idx values and each\n' +
-        '  // child it inserts takes higher ones.\n';
-    } else {
-      code += '  // Forces this dwg\'s own pfodAutoIdx to a fixed, deterministic value at\n' +
-        '  // boot instead of leaving it lazily assigned by client request order --\n' +
-        '  // sent to a local discard sink (default-constructed pfodParser leaves\n' +
-        '  // io=NULL, so its write()s silently no-op), never a real client.\n';
+      code += '  // Runs BEFORE the drawings inserted below (passed the same parser), so this\n' +
+        '  // dwg takes the lower idx values and each child it inserts takes higher ones.\n';
     }
-    code += '  pfodParser primingSink;\n' +
-      '  setParser(&primingSink);\n' +
+    code += '  pfodStream* savedStream = primingParser.getPfodAppStream();\n' +
+      '  primingParser.setStream(NULL);  // priming output is discarded\n' +
+      '  setParser(&primingParser);\n' +
       '  sendFullDrawing();' +
       (insertedDwgNames.length > 0
-        ? '  // before any included dwgs to match later gets higher idx\n\n'
-        : '\n');
+        ? '  // before any included dwgs to match later gets higher idx\n'
+        : '\n') +
+      '  primingParser.setStream(savedStream);\n';
     insertedDwgNames.forEach((drawingName) => {
       if (missingDwgSet.has(drawingName)) {
-        code += '  // MISSING: ' + _dwgAccessor(drawingName) + '.init(); -- drawing \'' + drawingName +
+        code += '  // MISSING: ' + _dwgAccessor(drawingName) + '.init(primingParser); -- drawing \'' + drawingName +
           '\' is not currently loaded in the Dwg Library, load it and regenerate to include this\n';
       } else {
-        code += '  ' + _dwgAccessor(drawingName) + '.init(); // initialize inserted drawing\n';
+        code += '  ' + _dwgAccessor(drawingName) + '.init(primingParser); // initialize inserted drawing (same priming parser)\n';
       }
     });
     code += '}\n\n' +
@@ -792,7 +810,15 @@ const DwgArduinoExport = (() => {
       // virtual for the same reason Dwg_<name>::init() is: init()/handle()
       // are reached through the pfodMainMenu& get_pfodMainMenu() returns, so
       // a subclass's own versions only run if these dispatch.
-      '    virtual void init(pfodCloseConnectionPtr _closeConnectionFnPtr = NULL);\n' +
+      // init(primingParser) primes the menu and its drawing through the ONE
+      // priming parser passed down the init tree, muted with setStream(NULL).
+      // A reference: init_pfodMainMenu() always supplies a parser.
+      '    // init() primes this menu and its drawing by sending each once to\n' +
+      '    // primingParser, muted with setStream(NULL) for the duration and then restored.\n' +
+      '    // Subclasses overriding init() must use this same signature (mark it override),\n' +
+      '    // add  using pfodMainMenu::init;  and chain with pfodMainMenu::init(primingParser).\n' +
+      '    virtual void init(pfodParser& primingParser);\n' +
+      '    virtual void init(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser);\n' +
       '    virtual void handle(pfodParser &parser);\n\n' +
       '  protected:\n' +
       '    pfodAutoCmd ' + cmdVar + '; // drawing menu item\n\n' +
@@ -806,7 +832,10 @@ const DwgArduinoExport = (() => {
       '    void closeConnection(Stream *io);\n' +
       '};\n\n' +
       'typedef void (*handle_mainMenuFnPtr)(pfodParser &parser);\n' +
+      '// Serial/BLE sketches pass their own parser to prime the init tree;\n' +
+      '// HTTP/TCP sketches have none at init time, so a temporary priming parser is created.\n' +
       'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr = NULL);\n' +
+      'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser);\n' +
       'void handle_pfodMainMenu(pfodParser &parser);\n\n' +
       // Same weak-accessor scheme as Dwg_<name>'s own get_dwg_<name>(): the
       // bridge functions above call this, never the raw global, so a user's
@@ -858,8 +887,20 @@ const DwgArduinoExport = (() => {
       'pfodMainMenu& __attribute__((weak)) get_pfodMainMenu() { return mainMenu; }\n\n' +
       'static Print* debugPtr = NULL;  // local to this file\n' +
       'static const unsigned long refresh_ms = 0; // main menu refresh\n\n' +
+      '// The only place a priming pfodParser is created. noinline keeps it out of\n' +
+      '// init_pfodMainMenu()\'s own stack frame, so the Serial/BLE path never reserves it.\n' +
+      'static void __attribute__((noinline)) init_pfodMainMenuWithTempParser(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n' +
+      '  pfodParser primingParser; // io NULL, so its output is discarded\n' +
+      '  get_pfodMainMenu().init(_closeConnectionFnPtr, primingParser); // NULL closeFn is fine, it is stored as is\n' +
+      '}\n\n' +
+      '// HTTP/TCP: no sketch parser at init time, so prime via one temporary parser.\n' +
       'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n' +
-      '  get_pfodMainMenu().init(_closeConnectionFnPtr);\n' +
+      '  init_pfodMainMenuWithTempParser(_closeConnectionFnPtr);\n' +
+      '  return handle_pfodMainMenu;\n' +
+      '}\n\n' +
+      '// Serial/BLE: prime via the sketch\'s own parser (muted while priming).\n' +
+      'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser) {\n' +
+      '  get_pfodMainMenu().init(_closeConnectionFnPtr, primingParser); // NULL closeFn is fine, it is stored as is\n' +
       '  return handle_pfodMainMenu;\n' +
       '}\n\n' +
       'void handle_pfodMainMenu(pfodParser& parser) {\n' +
@@ -871,7 +912,15 @@ const DwgArduinoExport = (() => {
       '  plot_msOffset = 0;\n' +
       '  clearPlot = false;\n' +
       '}\n\n' +
-      'void pfodMainMenu::init(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n' +
+      '// Sets the close-connection callback, then calls the (virtual) one-arg init(),\n' +
+      '// so a subclass overrides just the one-arg version.\n' +
+      'void pfodMainMenu::init(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser) {\n' +
+      '  if (!initialized) {\n' +
+      '    closeConnectionFnPtr = _closeConnectionFnPtr;\n' +
+      '  }\n' +
+      '  init(primingParser);\n' +
+      '}\n\n' +
+      'void pfodMainMenu::init(pfodParser& primingParser) {\n' +
       '  if (initialized) {\n' +
       '    return;\n' +
       '  }\n' +
@@ -880,20 +929,19 @@ const DwgArduinoExport = (() => {
       '  debugPtr = getDebugPtr();\n' +
       '#endif\n' +
       '  initialized = true;\n' +
-      '  closeConnectionFnPtr = _closeConnectionFnPtr;\n' +
       // Same priming the full menu generator emits (generateCode.js) and the
-      // drawings do for themselves: pfodAutoCmd assigns on first use, so
-      // without a send at boot the cmds fall out of client request order.
-      // Ahead of the drawing, so the menu takes the lower values.
-      '  // Forces this menu\'s pfodAutoCmds to fixed, deterministic values at boot\n' +
-      '  // instead of leaving them lazily assigned by client request order -- sent\n' +
-      '  // to a local discard sink (default-constructed pfodParser leaves io=NULL,\n' +
-      '  // so its write()s silently no-op), never a real client. Runs BEFORE the\n' +
-      '  // drawing below, so this menu takes the lower cmds and the drawing and\n' +
-      '  // everything it inserts take higher ones.\n' +
-      '  pfodParser primingSink;\n' +
-      '  sendMainMenu(primingSink);  // before any included dwgs to match later gets higher idx\n\n' +
-      '  get_dwg_' + topDwgIdentifier + '().init(); // initialize drawing -- \'' + topDwgName + '\'\n' +
+      // drawings do for themselves, through the ONE priming parser passed
+      // down the init tree (no init() creates its own pfodParser), muted with
+      // setStream(NULL) while priming. Ahead of the drawing, so the menu
+      // takes the lower values.
+      '  // Primes this menu by sending it once to primingParser, muted with\n' +
+      '  // setStream(NULL) so nothing reaches a client, then the stream is restored.\n' +
+      '  // Runs BEFORE the drawing below, which is passed the same parser.\n' +
+      '  Stream* savedStream = primingParser.getPfodAppStream();\n' +
+      '  primingParser.setStream(NULL);  // priming output is discarded\n' +
+      '  sendMainMenu(primingParser);  // before any included dwgs to match later gets higher idx\n' +
+      '  primingParser.setStream(savedStream);\n\n' +
+      '  get_dwg_' + topDwgIdentifier + '().init(primingParser); // initialize drawing -- \'' + topDwgName + '\'\n' +
       '}\n\n' +
       'void pfodMainMenu::handle(pfodParser &parser) {\n' +
       '  if (!initialized) {\n' +
@@ -979,7 +1027,7 @@ const DwgArduinoExport = (() => {
       ' */\n\n' +
       '// install pfodParser from the Arduino Library Manager\n' +
       '//    OR download the libraries from http://www.forward.com.au/pfod/pfodParserLibraries/index.html\n' +
-      '// pfodParser V5.1.0+ contains pfodParser, pfodSecurity\n' +
+      '// pfodParser V5.1.14+ contains pfodParser, pfodSecurity\n' +
       '#include <pfodParser.h>\n' +
       '#include "pfodMainMenu.h"\n\n' +
       'const char version[] = "V1";\n' +
@@ -998,7 +1046,7 @@ const DwgArduinoExport = (() => {
       '  }\n\n' +
       '  parser.setVersion(version);\n' +
       '  parser.connect(&Serial); // connect the parser to the i/o stream\n' +
-      '  handle_mainMenu = init_pfodMainMenu(closeConnection); // intialize main menu, returns pointer to mainMenu handler\n' +
+      '  handle_mainMenu = init_pfodMainMenu(closeConnection, parser); // intialize main menu (primed via the muted parser), returns pointer to mainMenu handler\n' +
       '  // <<<<<<<<< Your extra setup code goes here\n' +
       '}\n\n' +
       'void loop() {\n' +

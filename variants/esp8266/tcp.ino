@@ -37,7 +37,7 @@ IPAddress staticIP;  // use auto assigned ip. NOT recommended
 #include <ESP_PicoW_pfodAppServer.h>
 #include "pfodMainMenu.h"
 
-static Stream *debugPtr = NULL;
+static Print *debugPtr = NULL; // getDebugPtr() returns Print*
 
 const char version[] = "V1";  // need non blank version for auto refresh
 

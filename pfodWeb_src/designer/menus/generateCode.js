@@ -175,6 +175,19 @@ const DesignerGenerateCode = (() => {
   /// capped so one long label can't blow out a single-line comment.
   /// @param {object} item
   /// @param {string} [fallback]  used when item.text is blank
+  /// Makes user text safe to place inside a generated single-line // comment:
+  /// every run of \r and/or \n becomes one space, and every \ becomes /.
+  /// A raw newline would end the comment and leave the rest of the text on
+  /// the next line as (invalid) code, e.g. an onoff item's lowText
+  /// "On\n<-3>Turns off after 10sec". A \ that ends up last on the line
+  /// (optionally followed by spaces) is a line continuation, which silently
+  /// joins the NEXT generated line into the comment.
+  /// @param {string} s  user text (item text, lowText, highText, ...)
+  /// @returns {string} the text on one line, with no backslashes
+  function _commentText(s) {
+    return String(s).replace(/[\r\n]+/g, ' ').replace(/\\/g, '/');
+  }
+
   function _labelComment(item, fallback) {
     const label = (item.text || '').replace(/\n/g, ' ').trim() || fallback || item.type;
     return _cppStr(label.substring(0, 40));
@@ -899,8 +912,9 @@ const DesignerGenerateCode = (() => {
   // bodies live directly in this one class (see _generateCpp), matching
   // dwgArduinoExport.js's own flat, unsplit Dwg_<name> class style. The
   // free-function bridge (handle_mainMenuFnPtr / init_pfodMainMenu /
-  // handle_pfodMainMenu) is unchanged so the .ino templates (which call
-  // these, not the class directly) need no changes.
+  // handle_pfodMainMenu) is what the .ino templates call, not the class
+  // directly. init_pfodMainMenu has two overloads: the Serial/BLE
+  // templates pass their own parser, HTTP/TCP pass none.
 
   function _generateH(state) {
     const menu  = state.getActiveMenu();
@@ -927,7 +941,17 @@ const DesignerGenerateCode = (() => {
     // tickCharts()/<chart>_sendData() are called from handle(), i.e. also on
     // whatever object the accessor supplied, and are virtual for the same
     // reason -- a subclass overriding one has to be the one that runs.
-    out += '    virtual void init(pfodCloseConnectionPtr _closeConnectionFnPtr = NULL);\n';
+    // init(primingParser) primes this menu and every drawing/sub-menu it
+    // reaches by sending each once to primingParser, muted with
+    // setStream(NULL) for the duration and then restored. A reference, not
+    // a pointer: init_pfodMainMenu() always supplies a parser, so there is
+    // no "not primed" path. No init() ever creates a pfodParser of its own.
+    out += '    // init() primes this menu and its drawings/sub-menus by sending each once to\n';
+    out += '    // primingParser, muted with setStream(NULL) for the duration and then restored.\n';
+    out += '    // Subclasses overriding init() must use this same signature (mark it override),\n';
+    out += '    // add  using pfodMainMenu::init;  and chain with pfodMainMenu::init(primingParser).\n';
+    out += '    virtual void init(pfodParser& primingParser);\n';
+    out += '    virtual void init(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser);\n';
     out += '    virtual void sendMainMenu(pfodParser &parser);\n';
     out += '    virtual void sendMainMenuUpdate(pfodParser &parser);\n';
     out += '    virtual void handle(pfodParser &parser);\n';
@@ -959,7 +983,10 @@ const DesignerGenerateCode = (() => {
     out += '\n';
     out += '// entry points used by the main sketch\n';
     out += 'typedef  void (*handle_mainMenuFnPtr)(pfodParser & parser);\n';
+    out += '// Serial/BLE sketches pass their own parser to prime the init tree;\n';
+    out += '// HTTP/TCP sketches have none at init time, so a temporary priming parser is created.\n';
     out += 'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr = NULL);\n';
+    out += 'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser);\n';
     out += 'void handle_pfodMainMenu(pfodParser & parser);\n';
     out += '\n';
     // The accessor, not the raw global, is what init_pfodMainMenu() and
@@ -1095,7 +1122,7 @@ const DesignerGenerateCode = (() => {
         const intVar  = _intVarName(item, baseNames);
         const leading = _cppStr((item.text || '').replace(/\n/g, ' ').trim() || 'output');
         const initVar = (item.pin && item.pin.invertOutput) ? (item.current === 0 ? 1 : 0) : item.current;
-        out += 'int ' + intVar + ' = ' + initVar + '; // name the variable for \'' + leading + '\'  0=' + (item.lowText || 'Low') + ' 1=' + (item.highText || 'High') + ' \n';
+        out += 'int ' + intVar + ' = ' + initVar + '; // name the variable for \'' + leading + '\'  0=' + _commentText(item.lowText || 'Low') + ' 1=' + _commentText(item.highText || 'High') + ' \n';
         if (item.pulse && item.pulse !== 'none') {
           const cmdVar   = _cmdVarName(item, baseNames);
           const pulseSecs = (item.pulse_ms / 1000.0).toFixed(1);
@@ -1111,7 +1138,7 @@ const DesignerGenerateCode = (() => {
       } else if (item.type === 'onoffdisplay') {
         const intVar  = _intVarName(item, baseNames);
         const leading = _cppStr((item.text || '').replace(/\n/g, ' ').trim() || 'display');
-        out += 'int ' + intVar + ' = ' + item.current + '; // display variable for \'' + leading + '\'  0=' + (item.lowText || 'Off') + ' 1=' + (item.highText || 'On') + ' \n';
+        out += 'int ' + intVar + ' = ' + item.current + '; // display variable for \'' + leading + '\'  0=' + _commentText(item.lowText || 'Off') + ' 1=' + _commentText(item.highText || 'On') + ' \n';
       } else if (item.type === 'datadisplay') {
         const intVar  = _intVarName(item, baseNames);
         const leading = _cppStr((item.text || '').replace(/\n/g, ' ').trim() || 'reading');
@@ -1181,7 +1208,15 @@ const DesignerGenerateCode = (() => {
     out += '  closeConnectionFnPtr = NULL;\n';
     out += '}\n\n';
 
-    out += 'void pfodMainMenu::init(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n';
+    out += '// Sets the close-connection callback, then calls the (virtual) one-arg init(),\n';
+    out += '// so a subclass overrides just the one-arg version.\n';
+    out += 'void pfodMainMenu::init(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser) {\n';
+    out += '  if (!initialized) {\n';
+    out += '    closeConnectionFnPtr = _closeConnectionFnPtr;\n';
+    out += '  }\n';
+    out += '  init(primingParser);\n';
+    out += '}\n\n';
+    out += 'void pfodMainMenu::init(pfodParser& primingParser) {\n';
     out += '  if (initialized) {\n';
     out += '    return;\n';
     out += '  }\n';
@@ -1190,7 +1225,6 @@ const DesignerGenerateCode = (() => {
     out += '  debugPtr = getDebugPtr();\n';
     out += '#endif\n';
     out += '  initialized = true;\n';
-    out += '  closeConnectionFnPtr = _closeConnectionFnPtr;\n';
     for (const item of items) {
       const label = _cppStr((item.text || '').replace(/\n/g, ' ').trim() || item.type);
       if (item.type === 'onoff') {
@@ -1235,36 +1269,35 @@ const DesignerGenerateCode = (() => {
       out += '\n';
       out += '  ' + prefix + '_plotDataTimer.start(' + prefix + '_PLOT_DATA_INTERVAL); // start plot timer -- \'' + chartLabel + '\'\n';
     }
-    // Prime the auto-assigned identifiers -- same reason each drawing's own
-    // init() sends itself (dwgArduinoExport.js): pfodAutoCmd hands out its
-    // value on FIRST USE, so left alone the cmds depend on the order a
-    // client happens to ask for things. Sending the menu once at boot fixes
-    // them, and it goes nowhere -- a default-constructed pfodParser has
-    // io == NULL, so every write() is a silent no-op.
+    // Prime the menu by sending it once at boot through the ONE priming
+    // parser passed down the whole init tree (no init() creates its own
+    // pfodParser -- a 296-byte stack frame each on AVR, nested parent ->
+    // child, which exhausted an UNO's RAM). The parser is muted with
+    // setStream(NULL) while priming, so passing a connected parser never
+    // sends priming output to the client, then its stream is restored.
     //
     // BEFORE the drawings and sub-menus below, so the numbering follows the
-    // nesting: this menu's own items take the lower cmds, and everything it
-    // reaches takes higher ones.
-    out += '  // Forces this menu\'s pfodAutoCmds to fixed, deterministic values at boot\n' +
-           '  // instead of leaving them lazily assigned by client request order -- sent\n' +
-           '  // to a local discard sink (default-constructed pfodParser leaves io=NULL,\n' +
-           '  // so its write()s silently no-op), never a real client. Runs BEFORE the\n' +
-           '  // drawings and sub-menus below, so this menu takes the lower cmds and\n' +
-           '  // everything it reaches takes higher ones.\n' +
-           '  pfodParser primingSink;\n' +
-           '  sendMainMenu(primingSink);  // before any included dwgs or submenus to match later gets higher idx\n\n';
+    // nesting: this menu's own items take the lower values, and everything
+    // it reaches takes higher ones.
+    out += '  // Primes this menu by sending it once to primingParser, muted with\n' +
+           '  // setStream(NULL) so nothing reaches a client, then the stream is restored.\n' +
+           '  // Runs BEFORE the drawings and sub-menus below, which are passed the same parser.\n' +
+           '  pfodStream* savedStream = primingParser.getPfodAppStream();\n' +
+           '  primingParser.setStream(NULL);  // priming output is discarded\n' +
+           '  sendMainMenu(primingParser);  // before any included dwgs or submenus to match later gets higher idx\n' +
+           '  primingParser.setStream(savedStream);\n\n';
     for (const item of drawings) {
       const label = _cppStr((item.text || '').replace(/\n/g, ' ').trim() || 'drawing');
       if (_dwgIsLinked(item)) {
-        out += '  ' + _dwgVarName(item) + '.init(); // initialize drawing -- \'' + label + '\'\n';
+        out += '  ' + _dwgVarName(item) + '.init(primingParser); // initialize drawing -- \'' + label + '\'\n';
       } else {
         out += '  // MISSING: dwg \'' + item.dwgName + '\' is not currently loaded -- load it and regenerate:\n' +
-               '  // ' + _dwgVarName(item) + '.init(); // initialize drawing -- \'' + label + '\'\n';
+               '  // ' + _dwgVarName(item) + '.init(primingParser); // initialize drawing -- \'' + label + '\'\n';
       }
     }
     for (const child of childSubs) {
       const childPrompt = _cppStr((child.subMenu.promptText || '').replace(/\n/g, ' ').trim() || (child.text || '').replace(/\n/g, ' ').trim());
-      out += '  ' + _subMenuAccessor(submenuNames.get(child)) + '.init(); // initialize sub-menu -- \'' + childPrompt + '\'\n';
+      out += '  ' + _subMenuAccessor(submenuNames.get(child)) + '.init(primingParser); // initialize sub-menu -- \'' + childPrompt + '\'\n';
     }
     out += '}\n\n';
 
@@ -1429,7 +1462,7 @@ const DesignerGenerateCode = (() => {
         if (allFmt) out += '  parser.print(F("' + _cppStr(allFmt) + '"));' + fmtCmt + '\n';
         out += '  parser.print(\'`\');\n';
         if (item.pin && item.pin.invertOutput) {
-          out += '  parser.print(swap01(' + intVar + ')); // output the current state 0 ' + (item.lowText || 'Low') + ' or 1 ' + (item.highText || 'High') + ' (swapped)\n';
+          out += '  parser.print(swap01(' + intVar + ')); // output the current state 0 ' + _commentText(item.lowText || 'Low') + ' or 1 ' + _commentText(item.highText || 'High') + ' (swapped)\n';
         } else {
           out += '  parser.print(' + intVar + '); // output the current value \n';
         }
@@ -1480,7 +1513,7 @@ const DesignerGenerateCode = (() => {
         out += '  parser.onOffDisplay(' + _cmdVarName(item, baseNames) + '); // start On/Off Display (outputs |!cmd)\n';
         if (allFmt) out += '  parser.print(F("' + _cppStr(allFmt) + '"));' + fmtCmt + '\n';
         out += '  parser.print(\'`\');\n';
-        out += '  parser.print(' + intVar + '); // output the current state 0 ' + (item.lowText || 'Off') + ' or 1 ' + (item.highText || 'On') + '\n';
+        out += '  parser.print(' + intVar + '); // output the current state 0 ' + _commentText(item.lowText || 'Off') + ' or 1 ' + _commentText(item.highText || 'On') + '\n';
         out += '  parser.print(F("~' + textEsc + '~' + trailEsc + '~' + lowEsc + '\\\\' + highEsc + '~' + fmtChar + '"));\n';
         out += '  // Note the \\\\\\\\ inside the \' \'s to send \\\\ ...\n';
       } else if (item.type === 'datadisplay') {
@@ -1541,7 +1574,7 @@ const DesignerGenerateCode = (() => {
         if (disabledFlag) out += '  parser.print(F("!")); // disable this menu item\n';
         out += '  parser.print(\'`\');\n';
         if (item.pin && item.pin.invertOutput) {
-          out += '  parser.print(swap01(' + intVar + ')); // output the current state 0 ' + (item.lowText || 'Low') + ' or 1 ' + (item.highText || 'High') + ' (swapped)\n';
+          out += '  parser.print(swap01(' + intVar + ')); // output the current state 0 ' + _commentText(item.lowText || 'Low') + ' or 1 ' + _commentText(item.highText || 'High') + ' (swapped)\n';
         } else {
           out += '  parser.print(' + intVar + '); // output the current value \n';
         }
@@ -1615,11 +1648,25 @@ const DesignerGenerateCode = (() => {
       out += '\n';
     }
 
-    // Free-function bridge -- unchanged external shape from before the
-    // class split, so the .ino templates (which call these, not the
-    // class directly) need no changes.
+    // Free-function bridge. Serial/BLE .ino pass their own &parser as the
+    // priming parser; HTTP/TCP .ino have no parser at init time, so pass
+    // none and get one temporary priming parser for the whole init tree,
+    // created in a separate noinline function so the Serial/BLE path never
+    // reserves its stack frame (and the linker drops it when unused).
+    out += '// The only place a priming pfodParser is created. noinline keeps it out of\n';
+    out += '// init_pfodMainMenu()\'s own stack frame, so the Serial/BLE path never reserves it.\n';
+    out += 'static void __attribute__((noinline)) init_pfodMainMenuWithTempParser(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n';
+    out += '  pfodParser primingParser; // io NULL, so its output is discarded\n';
+    out += '  ' + _mainMenuAccessor() + '.init(_closeConnectionFnPtr, primingParser); // NULL closeFn is fine, it is stored as is\n';
+    out += '}\n\n';
+    out += '// HTTP/TCP: no sketch parser at init time, so prime via one temporary parser.\n';
     out += 'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr) {\n';
-    out += '  ' + _mainMenuAccessor() + '.init(_closeConnectionFnPtr);\n';
+    out += '  init_pfodMainMenuWithTempParser(_closeConnectionFnPtr);\n';
+    out += '  return handle_pfodMainMenu;\n';
+    out += '}\n\n';
+    out += '// Serial/BLE: prime via the sketch\'s own parser (muted while priming).\n';
+    out += 'handle_mainMenuFnPtr init_pfodMainMenu(pfodCloseConnectionPtr _closeConnectionFnPtr, pfodParser& primingParser) {\n';
+    out += '  ' + _mainMenuAccessor() + '.init(_closeConnectionFnPtr, primingParser); // NULL closeFn is fine, it is stored as is\n';
     out += '  return handle_pfodMainMenu;\n';
     out += '}\n\n';
     out += 'void handle_pfodMainMenu(pfodParser& parser) {\n';
@@ -1680,7 +1727,11 @@ const DesignerGenerateCode = (() => {
     // virtual for the same reason the main menu's are: the parent reaches
     // this object only through get_<varName>(), so a subclass supplied there
     // is only actually used if every call dispatches.
-    h += '    virtual void init();\n';
+    h += '    // init() primes this sub-menu and its drawings/nested sub-menus by sending each\n';
+    h += '    // once to primingParser, muted with setStream(NULL) for the duration and then\n';
+    h += '    // restored. Subclasses overriding init() must use this same signature\n';
+    h += '    // (mark it override) and chain with ' + className + '::init(primingParser).\n';
+    h += '    virtual void init(pfodParser& primingParser);\n';
     h += '    virtual void sendMenu(pfodParser &parser);\n';
     h += '    virtual void sendMenuUpdate(pfodParser &parser);\n';
     h += '    virtual bool handleCmd(pfodParser &parser, uint8_t cmd, uint8_t *pfodFirstArg, long *pfodLongRtn);\n';
@@ -1728,7 +1779,7 @@ const DesignerGenerateCode = (() => {
     // ── .cpp ──
     let cpp = _fileHeader(state);
     cpp += '// ' + className + '.cpp -- generated by pfodWeb Generate Code\n';
-    cpp += '// Arduino code for sub-menu: ' + label + '\n';
+    cpp += '// Arduino code for sub-menu: ' + _commentText(label) + '\n';
     cpp += '\n';
     cpp += '#include "' + className + '.h"\n';
     // No 'src/' subfolder in this (no-Base-split) design -- SubMenu_*.cpp
@@ -1881,7 +1932,7 @@ const DesignerGenerateCode = (() => {
     cpp += '  initialized = false;\n';
     cpp += '}\n\n';
 
-    cpp += 'void ' + className + '::init() {\n';
+    cpp += 'void ' + className + '::init(pfodParser& primingParser) {\n';
     cpp += '  if (initialized) {\n';
     cpp += '    return;\n';
     cpp += '  }\n';
@@ -1922,26 +1973,26 @@ const DesignerGenerateCode = (() => {
     // does for the top level -- see the note there. sendMenu() rather than
     // sendMainMenu(): a sub-menu sends itself with {, under its own method.
     // Before its own drawings and nested sub-menus, for the same reason.
-    cpp += '  // Forces this sub-menu\'s pfodAutoCmds to fixed, deterministic values at\n' +
-           '  // boot instead of leaving them lazily assigned by client request order --\n' +
-           '  // sent to a local discard sink (default-constructed pfodParser leaves\n' +
-           '  // io=NULL, so its write()s silently no-op), never a real client. Runs\n' +
-           '  // BEFORE the drawings and nested sub-menus below, so this level takes\n' +
-           '  // the lower cmds and everything it reaches takes higher ones.\n' +
-           '  pfodParser primingSink;\n' +
-           '  sendMenu(primingSink);  // before any included dwgs or submenus to match later gets higher idx\n\n';
+    cpp += '  // Primes this sub-menu by sending it once to primingParser, muted with\n' +
+           '  // setStream(NULL) so nothing reaches a client, then the stream is restored.\n' +
+           '  // Runs BEFORE the drawings and nested sub-menus below, which are passed the\n' +
+           '  // same parser.\n' +
+           '  pfodStream* savedStream = primingParser.getPfodAppStream();\n' +
+           '  primingParser.setStream(NULL);  // priming output is discarded\n' +
+           '  sendMenu(primingParser);  // before any included dwgs or submenus to match later gets higher idx\n' +
+           '  primingParser.setStream(savedStream);\n\n';
     for (const dItem of drawings) {
       const dLabel = _cppStr((dItem.text || '').replace(/\n/g, ' ').trim() || 'drawing');
       if (_dwgIsLinked(dItem)) {
-        cpp += '  ' + _dwgVarName(dItem) + '.init(); // initialize drawing -- \'' + dLabel + '\'\n';
+        cpp += '  ' + _dwgVarName(dItem) + '.init(primingParser); // initialize drawing -- \'' + dLabel + '\'\n';
       } else {
         cpp += '  // MISSING: dwg \'' + dItem.dwgName + '\' is not currently loaded -- load it and regenerate:\n' +
-               '  // ' + _dwgVarName(dItem) + '.init(); // initialize drawing -- \'' + dLabel + '\'\n';
+               '  // ' + _dwgVarName(dItem) + '.init(primingParser); // initialize drawing -- \'' + dLabel + '\'\n';
       }
     }
     for (const child of childSubs) {
       const childPrompt = _cppStr((child.subMenu.promptText || '').replace(/\n/g, ' ').trim() || (child.text || '').replace(/\n/g, ' ').trim());
-      cpp += '  ' + _subMenuAccessor(names.get(child)) + '.init(); // initialize nested sub-menu -- \'' + childPrompt + '\'\n';
+      cpp += '  ' + _subMenuAccessor(names.get(child)) + '.init(primingParser); // initialize nested sub-menu -- \'' + childPrompt + '\'\n';
     }
     cpp += '}\n\n';
 

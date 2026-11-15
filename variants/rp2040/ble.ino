@@ -7,7 +7,7 @@
    once a pfodMainMenu-integrated BLE library for arduino-pico is
    available (matching the pattern variants/esp32/ble.ino uses with
    pfodBLEBufferedSerial): include the library, call
-   init_pfodMainMenu(closeConnection) in setup(), and drive the parser
+   init_pfodMainMenu(closeConnection, parser) in setup(), and drive the parser
    from loop() the same way variants/serial.ino and variants/esp32/ble.ino
    do.
 
@@ -29,7 +29,7 @@ void closeConnection(Stream *io) {
 void setup() {
   Serial.begin(115200);
   // TODO: initialize BLE and connect it to a Stream the pfodParser can use,
-  // then call init_pfodMainMenu(closeConnection) and start the parser —
+  // then call init_pfodMainMenu(closeConnection, parser) and start the parser —
   // see variants/esp32/ble.ino for the pattern to follow.
 }
 

@@ -124,7 +124,8 @@ class DrawingMerger {
 
     the insertDwg arg contains the current transformation offset and scale
     the insertDwg xOffset,yOffset move the dwg items up and left by offset * scale (for +ve offsets)
-    scale insertDwg by ratio of cols i.e. a 20xh inserted in a 40xhh will be scaled down by 2 i.e. x 20/40
+    the inserted dwg's own x/y size does not scale or position its items; only the transform
+    in force at the insertDwg (set by pushZero) and the insertDwg offsets do
     **/
     // Recursively merge a drawing tree rooted at `insertDwg` into the supplied
     // per-drawing output collections.  Output args are objects/arrays owned

@@ -7,7 +7,7 @@
 
 // install pfodParser from the Arduino Library Manager
 //    OR download the libraries from http://www.forward.com.au/pfod/pfodParserLibraries/index.html
-// pfodParser V5.1.0+ contains pfodParser, pfodSecurity
+// pfodParser V5.1.14+ contains pfodParser, pfodSecurity
 #include <pfodParser.h>
 #include "pfodMainMenu.h"
 
@@ -30,7 +30,7 @@ void setup() {
 
   parser.setVersion(version);
   parser.connect(&Serial); // connect the parser to the i/o stream
-  handle_mainMenu = init_pfodMainMenu(closeConnection); // intialize main menu, returns pointer to mainMenu handler
+  handle_mainMenu = init_pfodMainMenu(closeConnection, parser); // intialize main menu (primed via the muted parser), returns pointer to mainMenu handler
   // <<<<<<<<< Your extra setup code goes here
 }
 

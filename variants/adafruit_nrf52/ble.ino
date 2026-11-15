@@ -29,7 +29,7 @@
 
 // install pfodParser from the Arduino Library Manager
 //    OR download the libraries from http://www.forward.com.au/pfod/pfodParserLibraries/index.html
-// pfodParser.zip V5.1.0+ contains pfodParser, pfodSecurity, pfodDelay
+// pfodParser.zip V5.1.14+ contains pfodParser, pfodSecurity, pfodDelay
 #include <pfodParser.h>
 #include <pfodDebugPtr.h>
 #include "pfodMainMenu.h"
@@ -44,7 +44,7 @@ pfodBLEBufferedSerial bleBufferedSerial;
 
 pfodParser parser;                     // create a parser with menu version string to handle the pfod messages
 handle_mainMenuFnPtr handle_mainMenu;  // pointer to fn the handles the main menu
-static Stream* debugPtr = NULL;
+static Print* debugPtr = NULL; // getDebugPtr() returns Print*
 
 // Called by pfodMainMenu.cpp when it sees the {!} close-connection command.
 // Bluefruit auto-restarts advertising on disconnect (see connect_callback /
@@ -111,7 +111,7 @@ void setup() {
   parser.setVersion(version);
   parser.connect(bleBufferedSerial.connect(&bleuart));  // BLEUart is a Stream -- connect it directly
 
-  handle_mainMenu = init_pfodMainMenu(closeConnection);  // intialize main menu, returns pointer to mainMenu handler
+  handle_mainMenu = init_pfodMainMenu(closeConnection, parser);  // intialize main menu (primed via the muted parser), returns pointer to mainMenu handler
   // <<<<<<<<< Your extra setup code goes here
 }
 

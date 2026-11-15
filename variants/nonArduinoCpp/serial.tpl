@@ -38,7 +38,7 @@ void setup() {
   serialStream.begin(115200); // initialise the serial port, add any other args your target_Stream::begin() needs, e.g. port, rx buffer
   parser.connect(&serialStream); // connect the parser to the i/o stream
 
-  handle_mainMenu = init_pfodMainMenu(closeConnection); // intialize main menu, returns pointer to mainMenu handler
+  handle_mainMenu = init_pfodMainMenu(closeConnection, parser); // intialize main menu (primed via the muted parser), returns pointer to mainMenu handler
   // <<<<<<<<< Your extra setup code goes here
 }
 
