@@ -36,6 +36,8 @@ no app install, no internet, server access required. pfodWeb.html renders device
 and charts, and talks to devices via Serial, BLE and TCP/IP and HTTP, using the [pfodProxy](https://www.forward.com.au/pfod/pfodWeb/pfodWeb_startup.html) as a bridge if the browser
 does not support the connection natively.
 
+See [Comparison of pfodWeb with other remote-control tools](docs/Comparison.md) (Blynk, RemoteXY, Virtuino, Arduino Cloud, ESPHome, Node-RED, LVGL, Electric UI, etc.).
+
 The designer / code generator includes pinouts for over 600 boards for connecting the controls directly to the board's I/O.
 
 The Arduino [pfodParser library](https://github.com/drmpf/pfodParser) provides the device side support to display GUI's on pfodWeb.
@@ -86,7 +88,7 @@ pfodWeb user documentation is in [`docs/`](docs/index.html):
 - [pfodWeb User Guide](docs/pfodWeb-guide.html) — connecting, interface layout, toolbar, plotting CSV data.
 - [pfodWeb Chart Mode Guide](docs/pfodWeb-chart-mode-guide.html) — chart display, raw message viewer, field customization.
 - [pfodWeb extraFonts Guide](docs/pfodWeb-extraFonts-guide.html) — adding font subsets without rebuilding.
-- [Comparison](docs/Comparision.html) — pfodWeb vs. other Arduino remote-control approaches.
+- [Comparison](docs/Comparison.html) — pfodWeb vs. other Arduino remote-control approaches.
 - [Arduino Example Sketches](examples/README.md) — the eight example sketches, which micros each compiles for, and how to connect to them.
 - [License](docs/pfodWeb_pfodProxy_License.html) / [Rust Third-Party Licenses](docs/RustThirdPartyLicenses.html)
 
