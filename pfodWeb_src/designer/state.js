@@ -2218,3 +2218,29 @@ class DesignerState {
     }
   }
 }
+
+/// A DesignerState that never reads or writes localStorage — for a design
+/// that exists only long enough to be handed to the code generator.
+///
+/// The Dwg Designer's "Generate Code - Serial" is the user: it builds a
+/// one-item wrapper design around the drawing being exported and runs it
+/// through the SAME generator the Menu Designer's Generate Code uses
+/// (designer/menus/generateCode.js), so both buttons produce identical
+/// pfodMainMenu/.ino code. A plain DesignerState can't be used for that:
+///   - its constructor's _tryLoad() would restore any saved design that
+///     happens to share the wrapper's name, replacing the wrapper's menu;
+///   - importFromObject() and assignCodeVarNos() call save(), which would
+///     add the wrapper to the user's design list and make it the current
+///     design.
+/// Both are overridden to do nothing; everything else is inherited, so the
+/// wrapper is parsed and pin-checked exactly like a loaded design.
+///
+/// Use: const s = new TransientDesignerState(board, name);
+///      s.importFromObject(parsedDesignJson);
+class TransientDesignerState extends DesignerState {
+  /// Nothing stored is restored — the design comes only from importFromObject().
+  _tryLoad() { /* intentionally empty */ }
+
+  /// Nothing is persisted — this design must not appear in the user's list.
+  save() { /* intentionally empty */ }
+}

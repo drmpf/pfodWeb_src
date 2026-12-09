@@ -1119,9 +1119,10 @@ window.pfodWebMouse = {
     
     // Create a pseudo update response with the touchAction items
     const backupIndexedForDwg = backup.allIndexedItemsByNumber[drawingName] || {};
-    // Every action item is drawn at its touchZone's transform and clip
-    // region.  pfodApp draws an action at the base it was parsed with, and a
-    // touchAction always follows its touchZone with no push/pop between, so
+    // An action that replaces an existing indexed item is drawn at that
+    // item's transform and clip region.  Any other action item (new indexed
+    // or non-indexed) is drawn at its touchZone's transform and clip region:
+    // a touchAction always follows its touchZone with no push/pop between, so
     // that base is the touchZone's (merged, so composed for inserted drawings).
     const touchedZone = (backup.allTouchZonesByCmd[drawingName] || {})[cmd];
     if (!touchedZone) throw new Error(`[TOUCH_ACTION] executeTouchAction: no touchZone "${cmd}" in "${drawingName}" for its touchAction`);
@@ -1143,8 +1144,8 @@ window.pfodWebMouse = {
         // new indexed item, as pfodApp's addMergedDwgUpdate put()s it anyway —
         // except hide/unhide, which have nothing to act on.  A non-indexed
         // insertDwg is skipped, as addMergedNonIdxDwgUpdate skips
-        // V2_ImageDwgUpdate.  Every action is drawn at its touchZone's
-        // transform (below).
+        // V2_ImageDwgUpdate.  See below for which transform each action
+        // is drawn at.
         let backupIndexedItem = null;
         if (item.idx) {
           backupIndexedItem = backupIndexedForDwg[item.idx];
@@ -1206,11 +1207,14 @@ window.pfodWebMouse = {
             }
           }
 
-          // Drawn at its touchZone's transform and clip region (see above),
-          // whether it replaces an indexed item, is a new indexed item or is
-          // non-indexed — as pfodApp draws every action at its own base.
-          item.transform = touchedZone.transform;
-          item.clipRegion = touchedZone.clipRegion;
+          // An action that replaces an existing indexed item keeps that item's
+          // transform and clip region, so it stays where the item was drawn
+          // (e.g. a label outside the touchZone's pushZero is not moved/scaled
+          // by that pushZero).  A new indexed item or a non-indexed action is
+          // drawn at its touchZone's transform and clip region (see above).
+          const placedBy = backupIndexedItem || touchedZone;
+          item.transform = placedBy.transform;
+          item.clipRegion = placedBy.clipRegion;
 
           console.info(`[TOUCH_ACTION] Processing touchAction as pseudo update `, JSON.stringify(item,null,2));
           return item;

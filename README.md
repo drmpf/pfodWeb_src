@@ -1,4 +1,4 @@
-# pfodWeb / pfodProxy source repository V4.1.20
+# pfodWeb / pfodProxy source repository V4.1.21
 
 <p align="center">
 
@@ -18,20 +18,19 @@
 For a quick start download the raw [pfodWeb.html](https://github.com/drmpf/pfodWeb_src/tree/main/pfodWeb/pfodWeb.html) and open it in your web browser. 
 That will let you run the Designer and chart streaming csv data or an existing csv data file.
 
-To control/monitor your microprocessor you need to use the pfodParser librery on the micro side. The pfodParser library includes 
-a full working copy of pfodWeb with docs and extras. Download the pfodParser library, either from Arduino Library manager or from 
-[pfodParser.zip](https://www.forward.com.au/pfod/pfodParserLibraries/pfodParser.zip) 
-or from the pfodParser's latest release on [github](https://github.com/drmpf/pfodParser/releases). 
-Then go to the pfodParser/pfodWeb directory and open pfodWeb.html in your web browser.
+To control/monitor your microprocessor you need to use the **pfodParser library** on the micro side. The pfodParser library includes 
+a full working copy of pfodWeb with docs and extras. Download the pfodParser library, from [pfodParser.zip](https://www.forward.com.au/pfod/pfodParserLibraries/pfodParser.zip) 
+or [github](https://github.com/drmpf/pfodParser/releases) or install via the Arduino Library manager. Then go to the pfodParser/pfodWeb directory and open pfodWeb.html in your web browser.
 
-For non-Arduino based microprocessors there is [pfodParserC Library](https://www.forward.com.au/pfod/PIC/index.html) 
-and a **Minimal C code - Serial** pfodWeb Designer target that generates the appropiate code.
+The pfodParser library includes [pfodParserCPP and pfodParserC libraries](https://www.forward.com.au/pfodpfod/pfodWeb/nonArduino/index.html) for non-Arduino based microprocessors. 
+The pfodWeb Designer has the associated **Non-Arduino CPP Code** 
+and **Minimal C code - Serial**  targets that generates the appropiate code.
 
 ## pfodWeb
 
 pfodWeb.html V4.1.8+ is optimized for use by AI to design user interfaces. See AI Coding below.
 
-pfodWeb.html is a [pfod protocol](https://www.pfod.com.au/) designer, code generator and client for controlling and monitoring Arduino and other embedded devices from a browser — 
+pfodWeb.html implements the [pfod protocol](https://www.pfod.com.au/) and is a single web page containing a designer, code generator and client for controlling and monitoring any micro that has a Serial, BLE or WiFi — 
 no app install, no internet, server access required. pfodWeb.html renders device-defined drawings, menus, 
 and charts, and talks to devices via Serial, BLE and TCP/IP and HTTP, using the [pfodProxy](https://www.forward.com.au/pfod/pfodWeb/pfodWeb_startup.html) as a bridge if the browser
 does not support the connection natively.
@@ -40,10 +39,10 @@ See [Comparison of pfodWeb with other remote-control tools](docs/Comparison.md) 
 
 The designer / code generator includes pinouts for over 600 boards for connecting the controls directly to the board's I/O.
 
-The Arduino [pfodParser library](https://github.com/drmpf/pfodParser) provides the device side support to display GUI's on pfodWeb.
+The [pfodParser library](https://github.com/drmpf/pfodParser) provides the device side support to display GUI's on pfodWeb.
 
 
-pfodWeb is distributed, with the Arduino pfodParser library, as a single, self-contained HTML file (all JS/CSS/fonts inlined) so it can be opened directly
+pfodWeb is distributed, in the pfodWeb sub-directory of the pfodParser library, as a single, self-contained HTML file (all JS/CSS/fonts inlined) so it can be opened directly
  in an off-line browser. 
 It can also be served from the microprocessor itself for complete off-line stand alone deployment.
   
@@ -78,8 +77,10 @@ The code generated contains a snapshot of the json files of the design at that s
 pfodWeb includes a built-in Designer that lets you create menus and sub-meus of buttons, sliders, charts and interactive dwgs. pfodWeb charts include data logging and formatting options.   
 
 - [Designing menus / sub-menus and charts](https://www.forward.com.au/pfod/ArduinoProgramming/DataDisplay/index.html) – uses Arduino UNO
-- [Charting Streaming Raw CSV data](https://www.forward.com.au/pfod/pfodWeb/Charting/index.html) – no menu or pfodParser needed, uses Pi-Pico in examples, but also works with Arduino UNO or higher via Serial
-- [pfodWeb Dwg Designer GUI Tutorials](https://www.forward.com.au/pfod/pfodWeb/Designer/index.html) – designs interactive GUI's, uses Arduino Mega or higher. The simple examples also work with Arduino UNO
+- [Charting Streaming Raw CSV data](https://www.forward.com.au/pfod/pfodWeb/Charting/index.html) - no menu or pfodParser needed, uses Pi-Pico in examples, but also works with Arduino UNO or higher via Serial
+- [pfodWeb Dwg Designer GUI Tutorials](https://www.forward.com.au/pfod/pfodWeb/Designer/index.html) - designs interactive GUI's, uses Arduino Mega or higher. The simple examples also work with Arduino UNO
+- [pfodWeb UI Designer and Code Generator for Non-Arduino Microprocessors](https://www.forward.com.au/pfodpfod/pfodWeb/nonArduino/index.html) - for
+ non-Arduino SDK frameworks
 
 ## Documentation
 
@@ -87,9 +88,11 @@ pfodWeb user documentation is in [`docs/`](docs/index.html):
 
 - [pfodWeb User Guide](docs/pfodWeb-guide.html) — connecting, interface layout, toolbar, plotting CSV data.
 - [pfodWeb Chart Mode Guide](docs/pfodWeb-chart-mode-guide.html) — chart display, raw message viewer, field customization.
+- [pfodProxy Startup Instructions](docs/pfodProxyInstructions.html) - how to run pfodProxy on Windows, MacOS and Linux
+- **pfodAI-guide.md**, **pfodMenu_json-format.md** and **pfodDwg_json-format.md** -- AI guides on how drive pfodWeb and create valid json definitions for pfod menus/dwgs.  
 - [pfodWeb extraFonts Guide](docs/pfodWeb-extraFonts-guide.html) — adding font subsets without rebuilding.
 - [Comparison](docs/Comparison.html) — pfodWeb vs. other Arduino remote-control approaches.
-- [Arduino Example Sketches](examples/README.md) — the eight example sketches, which micros each compiles for, and how to connect to them.
+- [Arduino Example Sketches](examples/README.md) — the eight example sketches, which micros each compiles for, and how to connect to them.  The pfodParser library has examples for non-Arduino micros.
 - [License](docs/pfodWeb_pfodProxy_License.html) / [Rust Third-Party Licenses](docs/RustThirdPartyLicenses.html)
 
 

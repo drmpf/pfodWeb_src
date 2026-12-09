@@ -8,9 +8,8 @@
  */
 
 // Single application entry point.  This file owns:
-//   1. The DEBUG flag + console.log gating (toggled at runtime by the
-//      "Enable Debug logging" checkbox in the connection prompt or the
-//      ?debug URL parameter).
+//   1. The DEBUG flag + console.log gating (set by the ?debugjs URL
+//      parameter; the connection prompt then shows a "debug enabled" notice).
 //   2. The DrawingViewer class declaration (constructor + per-instance
 //      state).  All prototype methods are added by the post-bundle files
 //      (resizeAndDimensions, toolbarAndMenu, navigationAndQueue, …,
@@ -29,12 +28,22 @@
 // 1. DEBUG flag + console gating
 // =============================================================================
 //
-// At page load we read the URL synchronously: if `?debug` is present we
+// At page load we read the URL synchronously: if `?debugjs` is present we
 // leave logs on; otherwise we immediately swap console.log/debug/warn/info
 // to no-op stubs (matching the previous production behaviour) before any
 // other code has a chance to log.  Originals are kept in
-// window._pfodOriginalConsole so the connection prompt's checkbox can
-// restore them if the user turns logging back on.
+// window._pfodOriginalConsole so applyDebugLogging(true) can restore them.
+//
+// `?debugproxy` is separate: it sets window.PFOD_DEBUG (adds &debug= to pfodProxy
+// requests, turning on the proxy's own debug logging). There is no UI for it,
+// edit the URL.
+//
+// `?touchZone` / `?touchZones` (any case) sets window.SHOW_TOUCHZONES
+// (touchZone outlines in dwgs, see redraw.js drawTouchZone()).
+// `?touchZoneEnlarged` / `?touchZonesEnlarged` (any case) does the same AND
+// outlines the enlarged actual click area (window.PFOD_ENLARGED_TOUCHZONES,
+// read in pfodCommon.html). The connection prompt's "Display Touchzone
+// outlines in Dwgs" and "Actual Click Area" checkboxes write one of these.
 
 // DEBUG flag — default true.  applyDebugLogging() below mutates this in
 // lockstep with console state so any consumer that inspects DEBUG sees the
@@ -58,8 +67,6 @@ window._pfodOriginalConsole = {
 // window.DEBUG.
 //
 // Called from:
-//   - pfodCommon.html prefillFormFromURL() at DOMContentLoaded
-//   - the Enable Debug logging checkbox change listener
 //   - this file's URL-param check below
 window.applyDebugLogging = function(enabled) {
   window.DEBUG = !!enabled;
@@ -78,17 +85,33 @@ window.applyDebugLogging = function(enabled) {
   }
 };
 
-// Apply initial state synchronously based on the ?debug URL parameter so
+// Apply initial state synchronously based on the ?debugjs URL parameter so
 // early-init logs from the bundle scripts are correctly suppressed when
-// debug is off.  The connection prompt's Enable Debug logging checkbox can
-// override this later in either direction.
+// js logging is off.  The connection prompt shows a "pfodWeb .js debug
+// enabled" notice when ?debugjs is present; there is no UI to change it,
+// edit the URL instead.
+// window.PFOD_DEBUG is set from ?debugproxy, window.SHOW_TOUCHZONES (touchZone
+// outlines) from ?touchZone(s) or ?touchZone(s)Enlarged.
 try {
   var _pfodInitParams = new URLSearchParams(window.location.search);
-  if (_pfodInitParams.has('debug')) {
-    console.log('[PFODWEB] DEBUG enabled via ?debug URL parameter');
+  // URL arg names in lower case, so ?debugjs / ?debugproxy match in any case
+  var _pfodInitKeysLower = [..._pfodInitParams.keys()].map(key => key.toLowerCase());
+  // true if ?debugjs (any case) is in the page URL; pfodCommon.html reads it
+  // for the "js debug enabled" notice and to keep the arg on URL rewrites.
+  window.PFOD_DEBUGJS = _pfodInitKeysLower.includes('debugjs');
+  if (window.PFOD_DEBUGJS) {
+    console.log('[PFODWEB] DEBUG js logging enabled via ?debugjs URL parameter');
   } else {
     window.applyDebugLogging(false);
   }
+  // ?debugproxy (any case): pfodProxy debug logging (PFOD_DEBUG, adds &debug=
+  // to every proxy request -- see connectionManager.js / pfodCommon.html).
+  window.PFOD_DEBUG = _pfodInitKeysLower.includes('debugproxy');
+  // ?touchZone, ?touchZones, ?touchZoneEnlarged or ?touchZonesEnlarged, any
+  // case: touchZone outlines (SHOW_TOUCHZONES, which the Designer's editing
+  // previews also force on).
+  window.SHOW_TOUCHZONES = [..._pfodInitParams.keys()]
+    .some(key => /^touchzones?(enlarged)?$/.test(key.toLowerCase()));
 } catch (e) {
   // URLSearchParams unavailable on extremely old browsers — leave logs on.
 }

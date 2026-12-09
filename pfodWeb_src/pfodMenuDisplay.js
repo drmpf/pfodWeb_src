@@ -19,6 +19,38 @@
 // Called by:  responseHandlers.js (show, hide, update, isVisible, getMenuCanvas),
 //             toolbarAndMenu.js (hide when navigating back from menu-mode)
 
+/**
+ * The kind of a parsed menu item, as set by its prefix: '|' button, '|!' label,
+ * '|^' nav, '|+' dwg, '|!+' dwg label. The parser promotes buttons / labels with
+ * `idx and ~text fields to toggle-/numeric-slider- subtypes, but a {;} update such
+ * as {;|A`1} has no option text, so it parses as a plain button; the kind ignores
+ * that promotion so a cached item and its update can be compared.
+ * @param {string} type - a parsed item's type (pfodMenuParser.js parsePfodMenuItem)
+ * @returns {string} 'button', 'label', 'nav', 'dwg' or 'dwg-label'
+ */
+function pfodMenuItemKind(type) {
+    if ((type === 'toggle-button') || (type === 'numeric-slider-button')) return 'button';
+    if ((type === 'toggle-label') || (type === 'numeric-slider-label')) return 'label';
+    return type;
+}
+
+/**
+ * Check that a {;} update item's `<idx> (intFields[0]) for a toggle or numeric
+ * slider item (button or label) is an integer. update() then limits it to the
+ * item's range. On any other item the `idx is ignored by update(), so it is not
+ * checked here.
+ * @param {object} item - the cached (current) menu item
+ * @param {object} updatedItem - the parsed update item, with intFields.length > 0
+ * @returns {boolean} false only if the item is a toggle / numeric slider and the
+ *          `idx is empty or not an integer
+ */
+function pfodMenuUpdateIdxIsInteger(item, updatedItem) {
+    if (!item.toggleData && !item.numericSliderData) {
+        return true;
+    }
+    return /^-?\d+$/.test(updatedItem.intFields[0]);  // already trimmed by the parser
+}
+
 class PfodMenuDisplay {
     constructor() {
         // DOM element references (created lazily on first use)
@@ -673,6 +705,14 @@ class PfodMenuDisplay {
      *     Sticky formats (bgColor, textColor, bold, italic, underline, fontSize):
      *       only applied when non-default in the update; otherwise the existing value persists.
      *     Text / intFields / textFields: only replaced when the update provides non-empty values.
+     *   An update item whose kind (button / label / nav / dwg / dwg label) differs
+     *     from the cached item's (see pfodMenuItemKind()), i.e. the cache is not this
+     *     menu, is ignored and logged with console.error (no alert).
+     *   A `<idx> for a toggle or numeric slider (button or label) is limited to the
+     *     item's range: toggle 0 .. options - 1, slider minValue .. maxValue. If it is
+     *     empty or not an integer (see pfodMenuUpdateIdxIsInteger()) only the `idx is
+     *     ignored, logged with console.error (no alert).
+     *   A `<idx> on a plain (text) button / label / nav item is ignored.
      *
      * @param {object} menuData - Parsed update from pfodParseMenu() where header.isUpdate === true
      */
@@ -698,6 +738,16 @@ class PfodMenuDisplay {
         for (const item of this._currentMenu.items) {
             const updatedItem = updateMap[item.cmd];
             if (!updatedItem) continue; // Not mentioned — leave unchanged
+
+            // An update must not change an item's kind (button / label / nav /
+            // dwg / dwg label, set by its |, |!, |^, |+, |!+ prefix). A mismatch
+            // means the cached menu is not the device's menu (e.g. another sketch
+            // with the same menu version), so log it and ignore this update item.
+            if (pfodMenuItemKind(item.type) !== pfodMenuItemKind(updatedItem.type)) {
+                console.error('[MENU_DISPLAY] {;} update for cmd "' + item.cmd + '" changes the menu item type from "' +
+                    item.type + '" to "' + updatedItem.type + '" -- update item ignored');
+                continue;
+            }
 
             // Non-sticky flags: replace entirely with what the update says
             // (absence of a flag in the update = flag is cleared)
@@ -767,23 +817,27 @@ class PfodMenuDisplay {
                 oldNsd.format       = newNsd.format;
                 // currentValue is synced from intFields[0] below.
             }
-            if (updatedItem.intFields.length > 0) {
+            // A `<idx> on a plain (text) button / label / nav item has no meaning
+            // and is ignored. On a toggle or numeric slider (button or label) it is
+            // limited here to the item's range, which already includes any
+            // options / max / min this update resent. If it is empty or not an
+            // integer it is logged and ignored; the rest of the update still applies.
+            if ((updatedItem.intFields.length > 0) && (item.toggleData || item.numericSliderData) &&
+                !pfodMenuUpdateIdxIsInteger(item, updatedItem)) {
+                console.error('[MENU_DISPLAY] {;} update for cmd "' + item.cmd + '" has `' + updatedItem.intFields[0] +
+                    ' which is not an integer, for its "' + item.type + '" menu item -- `idx ignored');
+            } else if ((updatedItem.intFields.length > 0) && (item.toggleData || item.numericSliderData)) {
                 item.intFields = updatedItem.intFields;
+                const newIdx = parseInt(updatedItem.intFields[0], 10);
                 // Sync toggleData.idx from intFields[0] — update messages like {;|M`1}
                 // contain only the cmd + new index, so updatedItem.toggleData is null.
                 if (item.toggleData) {
-                    const newIdx = parseInt(updatedItem.intFields[0], 10);
-                    if (!isNaN(newIdx)) {
-                        item.toggleData.idx = Math.max(0, Math.min(newIdx, item.toggleData.options.length - 1));
-                    }
+                    item.toggleData.idx = Math.max(0, Math.min(newIdx, item.toggleData.options.length - 1));
                 }
                 // Sync numericSliderData.currentValue from intFields[0]
                 if (item.numericSliderData) {
-                    const newValue = parseInt(updatedItem.intFields[0], 10);
-                    if (!isNaN(newValue)) {
-                        const nsd = item.numericSliderData;
-                        nsd.currentValue = Math.max(nsd.minValue, Math.min(newValue, nsd.maxValue));
-                    }
+                    const nsd = item.numericSliderData;
+                    nsd.currentValue = Math.max(nsd.minValue, Math.min(newIdx, nsd.maxValue));
                 }
             }
         }

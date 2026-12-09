@@ -183,16 +183,21 @@ not by reading the comments.
 Don't copy an existing family's `.ino` template's internal class structure by default. ESP32's `ble.ino` needs
 a hand-rolled `Stream` subclass wrapping `BLEDevice`/`BLECharacteristic` because that library doesn't implement
 `Stream` itself. Other BLE libraries may already BE a `Stream` — Adafruit's Bluefruit library (used by
-Adafruit_nRF52_Arduino-derived cores, including Seeed's) provides `BLEUart`, which already implements
-`available()`/`read()`/`write()`/`peek()` directly, so it can be passed straight to
-`parser.connect(&bleuart)` with no wrapper class at all — a much simpler, shorter template than ESP32's. Check
-the new family's actual bundled library API before choosing a template structure; don't assume every family
-needs the more complex pattern just because the first family you saw did.
+Adafruit_nRF52_Arduino-derived cores, including Seeed's) provides `BLEUart`, and arduino-pico's BLE library
+provides `BLEServiceUART`, which already implement `available()`/`read()`/`write()`/`peek()` directly. Those
+templates (`variants/nrf52`, `variants/adafruit_nrf52`, `variants/rp2040` `ble.ino`) only need a small
+`pfodBLEUartStream` wrapper — much simpler than ESP32's full `Stream` class. Check the new family's actual
+bundled library API before choosing a template structure; don't assume every family needs the more complex
+pattern just because the first family you saw did.
 
-If you can't verify a transport's library API with confidence, follow `variants/rp2040/ble.ino`'s precedent:
-write a `#error`-guarded placeholder template that clearly documents what's missing and points at a working
-example to follow, rather than shipping unverified/guessed code that would silently fail to compile or behave
-incorrectly for users.
+Whatever the library, every BLE template MUST feed the parser `0xFF` then `}{!}` on disconnect (ESP32 adds them
+to its rx buffer in `onDisconnect()`, the others via `pfodBLEUartStream::queueCloseConnection()` from the
+disconnect callback). `0xFF` clears a partial msg; the leading `}` replaces any stale dedup char so the `{!}` is
+not dropped as a duplicate. Add the bytes with `strlen`/`sizeof` of an array, never `sizeof` of a `const char*`.
+
+If you can't verify a transport's library API with confidence, write a `#error`-guarded placeholder template
+that clearly documents what's missing and points at a working example to follow, rather than shipping
+unverified/guessed code that would silently fail to compile or behave incorrectly for users.
 
 ## 10. Prefer a page's raw HTML over an AI tool's summary of it, especially for image-derived claims
 

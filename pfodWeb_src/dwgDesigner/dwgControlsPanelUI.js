@@ -156,6 +156,149 @@ const DesignerDwgPanel = (() => {
     _loadNotice = { text: String(text), warn: !!isWarning };
   }
 
+  /// Short connection names for the Generate Code dropdown and button,
+  /// keyed by board.connections id.
+  const GENERATE_CONN_LABELS = Object.freeze({
+    serial: 'Serial',
+    ble:    'BLE',
+    tcp:    'Socket',
+    http:   'HTTP',
+  });
+
+  // localStorage key for the connection Generate Code generates for, shared
+  // by the main panel's and the Edit Dwg screen's Generate Code. Stored as
+  // {connection, boardName} so a target change can be detected. Persisted,
+  // not in memory: Exit Designer leaves the page, and the choice has to
+  // survive that just as a menu design's own connection does.
+  const GENERATE_CONNECTION_KEY = 'pfodDwgDesigner.v1.generateConnection';
+
+  /// The stored Generate Code choice, or null when none has been stored
+  /// (or localStorage is unavailable / holds something unreadable — the
+  /// same tolerance DwgLibrary.listNames() has).
+  /// @returns {{connection: string, boardName: string}|null}
+  function _readGenConnection() {
+    try {
+      const raw = localStorage.getItem(GENERATE_CONNECTION_KEY);
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      return (v && typeof v.connection === 'string' && typeof v.boardName === 'string') ? v : null;
+    } catch (_) { return null; }
+  }
+
+  /// Store the Generate Code choice for the board it was made on.
+  /// @param {string} connection — board.connections id
+  /// @param {string} boardName — the current target board's name
+  function _writeGenConnection(connection, boardName) {
+    try {
+      localStorage.setItem(GENERATE_CONNECTION_KEY,
+        JSON.stringify({ connection: connection, boardName: boardName }));
+    } catch (err) {
+      console.warn('[DwgControlsPanelUI] could not store Generate Code connection:', err.message);
+    }
+  }
+
+  /// The current target board's supported connections, and the selected
+  /// one re-validated against it — the same rule DesignerState applies to
+  /// a menu design's connection: a target change resets the stored choice
+  /// to Serial (every board supports Serial), and a connection the board
+  /// does not offer is never kept.
+  /// @returns {{supported: string[], connection: string}}
+  function _genConnectionState() {
+    const board = DwgArduinoExport.currentBoard();
+    const supported = DesignerEditConnection.supportedConnections(board);
+    const stored = _readGenConnection();
+    if (!stored || stored.boardName !== board.name ||
+        supported.indexOf(stored.connection) === -1) {
+      // Overwritten, not just ignored, so switching back to the earlier
+      // target does not bring its old choice back — the same as the edit
+      // menu, where a target change resets the design's connection to Serial.
+      _writeGenConnection('serial', board.name);
+      return { supported: supported, connection: 'serial' };
+    }
+    return { supported: supported, connection: stored.connection };
+  }
+
+  /// HTML for the Generate Code control — a split button. The main button
+  /// is the action: its label always shows the selected connection
+  /// ("Generate - BLE") and clicking it generates for that connection. When
+  /// the board offers more than one connection a small ▾ button is attached
+  /// to its end; that opens a list (Serial, BLE, Socket, HTTP — only those
+  /// the board supports) which only SELECTS the connection and relabels the
+  /// main button, it does not generate. A Serial-only board gets just the
+  /// main button.
+  /// @param {string} btnId — the main button's id; the ▾ button is
+  ///        btnId + '-arrow' and its list btnId + '-menu'
+  /// @param {string} disabledAttr — '' or ' disabled', applied to both buttons
+  /// @returns {string}
+  function _generateCodeControlsHtml(btnId, disabledAttr) {
+    const { supported, connection } = _genConnectionState();
+    const label = 'Generate - ' + GENERATE_CONN_LABELS[connection];
+    if (supported.length <= 1) {
+      return '<button type="button" class="dcp-btn" id="' + btnId + '"' + disabledAttr + '>' + label + '</button>';
+    }
+    return '<span style="position:relative; display:inline-flex">' +
+      // Square inner corners and one shared border so the two read as one control.
+      '<button type="button" class="dcp-btn" id="' + btnId + '"' +
+        ' style="border-top-right-radius:0; border-bottom-right-radius:0"' + disabledAttr + '>' +
+        label + '</button>' +
+      '<button type="button" class="dcp-btn" id="' + btnId + '-arrow" aria-haspopup="true"' +
+        ' title="Choose the connection to generate for"' +
+        ' style="border-left:none; border-top-left-radius:0; border-bottom-left-radius:0; padding-left:6px; padding-right:6px"' +
+        disabledAttr + '>&#9662;</button>' +
+      '<div id="' + btnId + '-menu" role="menu" style="display:none; position:absolute; top:100%; right:0;' +
+        ' z-index:1000; flex-direction:column; gap:2px; padding:4px; background:#fff;' +
+        ' border:1px solid #888; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,.25); white-space:nowrap">' +
+        supported.map((id) =>
+          '<button type="button" class="dcp-btn" role="menuitemradio" data-conn="' + id + '"' +
+            ' aria-checked="' + (id === connection) + '"' +
+            (id === connection ? ' style="background:#eef1f6"' : '') + '>' +
+            GENERATE_CONN_LABELS[id] + '</button>').join('') +
+      '</div>' +
+    '</span>';
+  }
+
+  /// Wire the control made by _generateCodeControlsHtml. The main button
+  /// generates for the selected connection. The ▾ button (if present)
+  /// toggles the list; any click elsewhere closes it; picking an entry
+  /// stores that connection (for both screens), relabels the main button
+  /// and highlights the entry — no generation.
+  /// @param {HTMLElement} root
+  /// @param {string} btnId — same id passed to _generateCodeControlsHtml
+  /// @param {function(): string} getDwgName — the dwg to generate, read at click time
+  /// @param {boolean} [fromMainView] — passed on to _generateCode
+  function _wireGenerateCode(root, btnId, getDwgName, fromMainView) {
+    const btn = root.querySelector('#' + btnId);
+    btn.addEventListener('click', () =>
+      _generateCode(getDwgName(), _genConnectionState().connection, fromMainView));
+
+    const arrow = root.querySelector('#' + btnId + '-arrow');
+    if (!arrow) return;
+    const menu = root.querySelector('#' + btnId + '-menu');
+    const close = () => { menu.style.display = 'none'; };
+    arrow.addEventListener('click', (e) => {
+      e.stopPropagation();  // keep the document listener below from closing it at once
+      if (menu.style.display !== 'none') { close(); return; }
+      menu.style.display = 'flex';
+      document.addEventListener('click', close, { once: true });
+    });
+    const items = menu.querySelectorAll('[data-conn]');
+    items.forEach((item) => {
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        document.removeEventListener('click', close);
+        close();
+        const conn = item.getAttribute('data-conn');
+        _writeGenConnection(conn, DwgArduinoExport.currentBoard().name);
+        btn.textContent = 'Generate - ' + GENERATE_CONN_LABELS[conn];
+        items.forEach((it) => {
+          const on = (it === item);
+          it.setAttribute('aria-checked', String(on));
+          it.style.background = on ? '#eef1f6' : '';
+        });
+      });
+    });
+  }
+
   /// The notice bar's HTML, or '' when there is nothing to say.
   /// Rendered between the action row and the dwg list by _renderMainView.
   /// @returns {string}
@@ -286,7 +429,7 @@ const DesignerDwgPanel = (() => {
           ' title="Save this drawing. On its own if it inserts nothing, otherwise' +
           ' as a .zip carrying every drawing it inserts.">' +
           'Save Dwg</button>' +
-        '<button type="button" class="dcp-btn" id="dcp-generate-code"' + disabledAttr + '>Generate Code - Serial</button>' +
+        _generateCodeControlsHtml('dcp-generate-code', disabledAttr) +
       '</div>' +
       // What the last load did, if anything — sits between the buttons and
       // the list it describes. Empty string when there is nothing to say,
@@ -309,7 +452,7 @@ const DesignerDwgPanel = (() => {
     root.querySelector('#dcp-create-dwg').addEventListener('click', () => _renderCreateDwgScreen(root));
     root.querySelector('#dcp-load-dwg').addEventListener('click', () => _startLoadDwg(root));
     root.querySelector('#dcp-save-dwg').addEventListener('click', () => _saveDwg());
-    root.querySelector('#dcp-generate-code').addEventListener('click', () => _generateCode(_selectedDwgName, true));
+    _wireGenerateCode(root, 'dcp-generate-code', () => _selectedDwgName, true);
     root.querySelectorAll('.dcp-item-row').forEach((row) => {
       row.addEventListener('click', () => {
         _selectedDwgName = row.getAttribute('data-name');
@@ -408,9 +551,12 @@ const DesignerDwgPanel = (() => {
 
     // See this function's own @param debugMode doc above — every
     // editing screen wants touchZone dashed outlines + cmd labels
-    // visible (redraw.js's drawTouchZone gates on this bare global);
-    // only the main panel's own "View" preview leaves it off.
-    window.DEBUG = debugMode;
+    // visible (redraw.js's drawTouchZone gates on this global);
+    // only the main panel's own "View" preview leaves it off — unless the
+    // user ticked "Display Touchzone outlines in Dwgs" on the connection
+    // prompt, in which case outlines (and the Actual Click Area enlargement,
+    // window.PFOD_ENLARGED_TOUCHZONES) show on every preview too.
+    window.SHOW_TOUCHZONES = debugMode || document.getElementById('debug-checkbox').checked;
 
     // TEMP DEBUG: confirm this fires with a real dwg, the adapter is
     // swapped in, and the {.} request actually gets queued/sent.
@@ -1322,7 +1468,7 @@ const DesignerDwgPanel = (() => {
             // has to be checked with get() instead.
             (DwgLibrary.get(originalName + '_undo') ? '' : ' disabled') + '>Undo Delete</button>' +
           '<button type="button" class="dcp-btn" id="dcp-edit-export-dwg">Export</button>' +
-          '<button type="button" class="dcp-btn" id="dcp-edit-generate-code">Generate Code</button>' +
+          _generateCodeControlsHtml('dcp-edit-generate-code', '') +
         '</div>' +
         // Keyed per dwg (see _saveListScroll) so each drawing's item list
         // keeps its own place, and so this list's position is never
@@ -1354,7 +1500,7 @@ const DesignerDwgPanel = (() => {
       // Generate Code for THIS dwg (the one this screen is open on),
       // independent of _selectedDwgName — same reasoning as Export Dwg's
       // own doc just above.
-      root.querySelector('#dcp-edit-generate-code').addEventListener('click', () => _generateCode(originalName));
+      _wireGenerateCode(root, 'dcp-edit-generate-code', () => originalName);
 
       // Per-item up/down/edit/remove buttons (matches alt-a-mockup.html's
       // Screen 2 .item-actions row) — all four are real now.
@@ -5402,11 +5548,14 @@ const DesignerDwgPanel = (() => {
     // will replace, then restores on release. Same press/release/mouseleave
     // shape as the Edit Dwg item list's own eye buttons.
     //
-    // Implemented by appending a one-off hide/unhide directive to the draft
-    // this screen already previews, rather than the forceNextUpdate +
-    // resolveIdx route the item list uses: that draft is rebuilt from
-    // scratch on every keystroke here anyway, so there's no idx to resolve
-    // and release is just the normal live preview again.
+    // Uses the same forceNextUpdate + resolveIdx route as the item list's
+    // own eye (_pressShowItem/_releaseShowItem), aimed at the
+    // ADD_ITEM_DRAFT_NAME draft this screen previews (rendered by
+    // updatePreview() when the screen opens): a real hide/unhide-by-idx
+    // update just flips the one item's visible flag in place, so only the
+    // target item flashes. (Re-rendering the draft with an extra hide
+    // directive appended instead resent the whole dwg as a full "start",
+    // reloading the entire preview.)
     //
     // Toggling AWAY FROM the current state matters — the dwg may already
     // hide this item (targetIsHidden, computed above for the same reason the
@@ -5415,15 +5564,27 @@ const DesignerDwgPanel = (() => {
     // whole screen, so targetItem is always the current selection.
     const targetShowBtn = root.querySelector('#dcp-ta-target-show');
     let targetShowPressed = false;
+    /// Send a one-item hide/unhide-by-idx update for targetItem to the
+    /// displayed draft preview.
+    /// @param {boolean} hide — true sends 'hide', false sends 'unhide'
+    function sendTargetVisibility(hide) {
+      const loadCmd = window.dwgPreviewKey(ADD_ITEM_DRAFT_NAME);
+      // ensureAutoAssignments first, as _pressShowItem does: the preview's
+      // async {loadCmd} round-trip may not have minted the idx yet.
+      _dwgDesignerAdapter.device.ensureAutoAssignments(ADD_ITEM_DRAFT_NAME, DwgLibrary.get(ADD_ITEM_DRAFT_NAME));
+      const idx = _dwgDesignerAdapter.device.resolveIdx(ADD_ITEM_DRAFT_NAME, targetItem.idxName);
+      _dwgDesignerAdapter.device.forceNextUpdate(loadCmd, [{ type: hide ? 'hide' : 'unhide', idx: idx }]);
+      window.drawingViewer.queueDrawingUpdate(loadCmd);
+    }
     function pressTargetShow() {
       if (targetShowPressed) return;
       targetShowPressed = true;
-      renderLivePreview([{ type: targetIsHidden ? 'unhide' : 'hide', idxName: targetItem.idxName }]);
+      sendTargetVisibility(!targetIsHidden);
     }
     function releaseTargetShow() {
       if (!targetShowPressed) return;
       targetShowPressed = false;
-      renderLivePreview(null);
+      sendTargetVisibility(targetIsHidden);
     }
     targetShowBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); pressTargetShow(); });
     targetShowBtn.addEventListener('mouseup', (e) => { e.stopPropagation(); releaseTargetShow(); });
@@ -5528,9 +5689,9 @@ const DesignerDwgPanel = (() => {
     /// — see _updateTouchZoneSubEditorPreview's own doc. Reuses
     /// buildTargetItem() (the same builder Save itself uses) so the
     /// preview and the eventual commit can never disagree.
-    /// @param {Array<object>} [extraItems] — passed straight through, so the
-    ///        Show button can splice a hide/unhide directive onto the very
-    ///        same live preview rather than building a second one.
+    /// @param {Array<object>} [extraItems] — passed straight through to
+    ///        _updateTouchZoneSubEditorPreview (the Show button no longer
+    ///        uses this — see sendTargetVisibility).
     function renderLivePreview(extraItems) {
       const target = isHideUnhide ? { type: selectedType, idxName: targetItem.idxName } : buildTargetItem();
       const wrapper = { type: 'touchAction', cmdName: resumeState.cmdName, action: [target] };
@@ -6468,8 +6629,9 @@ const DesignerDwgPanel = (() => {
     return id || 'Dwg';
   }
 
-  /// "Generate Code - Serial" — downloads Dwg_<name>.h/.cpp (this dwg and
-  /// every dwg it reaches via insertDwg) as a zip — see
+  /// "Generate Code" — downloads a complete sketch for this dwg (and every
+  /// dwg it reaches via insertDwg) as a zip, for the connection selected in
+  /// the chosen Generate - <connection> entry — see
   /// dwgArduinoExport.js's own exportDwgAsZip doc for exactly what is and
   /// isn't included, and why.
   ///
@@ -6482,13 +6644,15 @@ const DesignerDwgPanel = (() => {
   /// and the first would never be read.
   ///
   /// @param {string} dwgName
+  /// @param {string} connection — board.connections id: serial/ble/tcp/http
   /// @param {boolean} [fromMainView] true when the press came from the main
   ///        panel, which is the only screen that renders the notice bar —
   ///        from the Edit Dwg screen the notice is left to appear on the
   ///        way back out, since it is not one-shot.
-  function _generateCode(dwgName, fromMainView) {
+  function _generateCode(dwgName, connection, fromMainView) {
     if (!dwgName || !DwgLibrary.get(dwgName)) return;
-    const { missingDrawings, unsupportedColours } = DwgArduinoExport.exportDwgAsZip(dwgName);
+    const { missingDrawings, unsupportedColours } =
+      DwgArduinoExport.exportDwgAsZip(dwgName, connection);
     const warnings = [];
     if (missingDrawings.length > 0) {
       warnings.push('The following inserted drawing(s) are not loaded and so could not be included: ' +

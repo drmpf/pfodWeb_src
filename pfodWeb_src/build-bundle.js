@@ -11,9 +11,8 @@
  * Creates in parent directory:
  *   - pfodWeb.html (combined with inlined JS)
  *
- * Debug logging is now toggled at runtime via the "Enable Debug logging"
- * checkbox in the connection prompt (or the ?debug URL parameter), so the
- * separate pfodWebDebug.html bundle is no longer built.
+ * Debug logging is now enabled at runtime by the ?debugjs URL parameter, so
+ * the separate pfodWebDebug.html bundle is no longer built.
  *
  * (c)2025 Forward Computing and Control Pty. Ltd.
  * NSW Australia, www.forward.com.au

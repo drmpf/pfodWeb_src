@@ -19,9 +19,9 @@
   https://www.forward.com.au/pfod/Android_pfodApp/pfodAppForAndroidGettingStarted.pdf
 
   Unlike ESP32's BLEDevice library, the nRF52's Bluefruit library's BLEUart
-  class already implements the Stream interface (available/read/write/peek)
-  directly, so it is passed straight to the parser -- no custom Stream
-  wrapper class is needed here the way variants/esp32/ble.ino needs one.
+  class already implements the Stream interface (available/read/write/peek).
+  It is only wrapped in the small pfodBLEUartStream class below so that a
+  disconnect can feed the parser 0xFF}{!}, as variants/esp32/ble.ino does.
 */
 
 #include <bluefruit.h>
@@ -37,8 +37,120 @@
 const char version[] = "V1";
 const char* localName = "pfod_BLE";  // <<<<<<  change this string to customize the advertised name of your board
 
-BLEUart bleuart;  // BLE UART service -- already a Stream, no wrapper needed
+BLEUart bleuart;  // BLE UART service -- a Stream, wrapped by pfodBLEUartStream below to inject the disconnect close
 BLEDis bledis;    // BLE device information service (optional, shown in scanners)
+
+// =========== pfodBLEUartStream
+// Thin Stream wrapper around BLEUart. BLEUart has no rx buffer we can add to, so on disconnect
+// this wrapper feeds the parser 0xFF (pfodEOF, clears any partial msg) then "}{!}" (close connection),
+// the same bytes variants/esp32/ble.ino adds to its rx buffer in onDisconnect().
+// The leading '}' is deliberate: the parser treats the byte just before '{' as the message's
+// dedup/seqNum char and drops a msg whose char equals the last accepted one. pfodEOF's init()
+// does NOT clear a stale seqNum left by a partial (e.g. retried) msg cut off by the disconnect,
+// so a plain "{!}" could be silently dropped as a duplicate. '}' is never a pfodWeb/pfodApp dedup
+// char, so it overwrites any stale seqNum and the {!} is always accepted.
+class pfodBLEUartStream : public Stream {
+public:
+  pfodBLEUartStream(BLEUart& _uart);
+  void queueCloseConnection();
+  int available();
+  int read();
+  int peek();
+  size_t write(uint8_t b);
+  size_t write(const uint8_t* bytes, size_t len);
+  void flush();
+
+private:
+  BLEUart& uart;
+  static const uint8_t closeBytes[5];
+  volatile size_t closeIdx;  // next closeBytes[] byte to return, == sizeof(closeBytes) when none pending
+};
+const uint8_t pfodBLEUartStream::closeBytes[5] = { 0xFF, '}', '{', '!', '}' };
+
+/**
+ * Wrap a BLEUart.
+ * @param _uart the BLEUart service the parser reads from / writes to
+ */
+pfodBLEUartStream::pfodBLEUartStream(BLEUart& _uart)
+  : uart(_uart), closeIdx(sizeof(closeBytes)) {
+}
+
+/**
+ * Called from disconnect_callback (Bluefruit task): arrange for the next reads to return
+ * 0xFF}{!} ahead of any BLEUart data. A single aligned size_t write, so safe from the callback.
+ */
+void pfodBLEUartStream::queueCloseConnection() {
+  closeIdx = 0;
+}
+
+/**
+ * @return the number of pending close bytes if any are queued, else BLEUart's available()
+ */
+int pfodBLEUartStream::available() {
+  size_t idx = closeIdx;
+  if (idx < sizeof(closeBytes)) {
+    return (int)(sizeof(closeBytes) - idx);
+  }
+  return uart.available();
+}
+
+/**
+ * Return the next queued close byte, else the next BLEUart byte.
+ * When the first close byte (0xFF) is returned, any bytes left in BLEUart from the dropped
+ * connection are discarded first -- the 0xFF would discard a partial msg from them anyway and
+ * there is no connection left to reply on.
+ * @return next byte, or -1 if none
+ */
+int pfodBLEUartStream::read() {
+  size_t idx = closeIdx;
+  if (idx < sizeof(closeBytes)) {
+    if (idx == 0) {
+      while (uart.available()) {
+        uart.read();  // discard stale bytes from the dropped connection
+      }
+    }
+    closeIdx = idx + 1;
+    return closeBytes[idx];
+  }
+  return uart.read();
+}
+
+/**
+ * @return the next byte read() would return without consuming it, or -1 if none
+ */
+int pfodBLEUartStream::peek() {
+  size_t idx = closeIdx;
+  if (idx < sizeof(closeBytes)) {
+    return closeBytes[idx];
+  }
+  return uart.peek();
+}
+
+/**
+ * Write one byte to BLEUart.
+ * @return BLEUart's write() result
+ */
+size_t pfodBLEUartStream::write(uint8_t b) {
+  return uart.write(b);
+}
+
+/**
+ * Write a buffer to BLEUart.
+ * @return BLEUart's write() result
+ */
+size_t pfodBLEUartStream::write(const uint8_t* bytes, size_t len) {
+  return uart.write(bytes, len);
+}
+
+/**
+ * Pass flush() through to BLEUart, unchanged from when BLEUart was connected directly.
+ */
+void pfodBLEUartStream::flush() {
+  uart.flush();
+}
+// =========== end pfodBLEUartStream
+
+pfodBLEUartStream bleStream(bleuart);  // parser reads/writes via this wrapper
 
 pfodBLEBufferedSerial bleBufferedSerial;
 
@@ -63,6 +175,7 @@ void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
   (void)conn_handle;
   (void)reason;
   Serial.println("BLE Disconnected");
+  bleStream.queueCloseConnection();  // parser sees 0xFF then }{!} -- clears any partial msg and closes the connection
 }
 
 void startAdv(void) {
@@ -109,7 +222,7 @@ void setup() {
 
   // connect parser
   parser.setVersion(version);
-  parser.connect(bleBufferedSerial.connect(&bleuart));  // BLEUart is a Stream -- connect it directly
+  parser.connect(bleBufferedSerial.connect(&bleStream));  // BLEUart via pfodBLEUartStream (injects close on disconnect)
 
   handle_mainMenu = init_pfodMainMenu(closeConnection, parser);  // intialize main menu (primed via the muted parser), returns pointer to mainMenu handler
   // <<<<<<<<< Your extra setup code goes here

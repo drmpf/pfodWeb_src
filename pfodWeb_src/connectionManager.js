@@ -1784,7 +1784,7 @@ class SerialProxyConnection extends ProxyStreamConnection {
   _proxyTargetQuery() {
     let q = 'serial=' + encodeURIComponent(this.serialPath)
           + '&baud='  + this.baudRate;
-    if (window.DEBUG) q += '&debug=';
+    if (window.PFOD_DEBUG) q += '&debug=';  // ?debugproxy (not ?debugjs) turns on pfodProxy debug logging
     return q;
   }
 }
@@ -1808,7 +1808,7 @@ class BLEProxyConnection extends ProxyStreamConnection {
   _proxyTargetQuery() {
     let q = 'ble=' + encodeURIComponent(this.bleAddress);
     if (this.bleName) q += '&name=' + encodeURIComponent(this.bleName);
-    if (window.DEBUG) q += '&debug=';
+    if (window.PFOD_DEBUG) q += '&debug=';  // ?debugproxy (not ?debugjs) turns on pfodProxy debug logging
     return q;
   }
 }
@@ -1832,7 +1832,7 @@ class TCPProxyConnection extends ProxyStreamConnection {
 
   _proxyTargetQuery() {
     let q = 'ip=' + encodeURIComponent(this.deviceIP);
-    if (window.DEBUG) q += '&debug=';
+    if (window.PFOD_DEBUG) q += '&debug=';  // ?debugproxy (not ?debugjs) turns on pfodProxy debug logging
     return q;
   }
 }

@@ -393,6 +393,32 @@ class DwgDesignerVirtualDevice {
     return this._autoCmdMap.get(key);
   }
 
+  /// Reverse of resolveIdx: the idxName that was minted as numeric `idx`
+  /// this render cycle.  Minted values come from one shared counter, so
+  /// each number belongs to exactly one (dwg, idxName).  Used by redraw.js's
+  /// off-dwg warnings to name an item the way the designer user named it.
+  /// @param {number} idx
+  /// @returns {string|undefined} the idxName, or undefined if `idx` was not
+  ///          minted this cycle (e.g. a touchAction that targets an idx no
+  ///          item declares)
+  idxNameFor(idx) {
+    for (const [key, value] of this._autoIdxMap) {
+      if (value === idx) return key.substring(key.lastIndexOf(' ') + 1);
+    }
+    return undefined;
+  }
+
+  /// Reverse of resolveCmd: the cmdName minted as `cmd` ('c<N>') this
+  /// render cycle.  Same uniqueness as idxNameFor.
+  /// @param {string} cmd
+  /// @returns {string|undefined} the cmdName, or undefined if not minted
+  cmdNameFor(cmd) {
+    for (const [key, value] of this._autoCmdMap) {
+      if (value === cmd) return key.substring(key.lastIndexOf(' ') + 1);
+    }
+    return undefined;
+  }
+
   /// Make sure every item in `dwg` (scoped by identityName) has a minted
   /// idx/cmd in this render cycle's dictionary, resolving any that aren't
   /// there yet — idempotent: an item already minted (by an earlier full

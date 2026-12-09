@@ -2218,8 +2218,12 @@ const DesignerGenerateCode = (() => {
   /// statusUpdate).
   ///
   /// @param {DesignerState} state
+  /// @param {string|null} [downloadWarning] extra message for the zip
+  ///        download popup (DesignerZipBuilder.triggerDownload). Only the
+  ///        Dwg Designer passes one (dwgArduinoExport.js's connection
+  ///        fallback); the menu's own send() passes nothing.
   /// @returns {{text: string, level: string}}
-  function _triggerDownload(state) {
+  function _triggerDownload(state, downloadWarning) {
     const name = state.name;
     // Filesystem/Arduino-safe form of the design name for every folder,
     // file, and the download's own zip name below — Arduino requires the
@@ -2290,7 +2294,7 @@ const DesignerGenerateCode = (() => {
     });
 
     const zipBytes = DesignerZipBuilder.buildZip(entries);
-    DesignerZipBuilder.triggerDownload(fileName + '.zip', zipBytes);
+    DesignerZipBuilder.triggerDownload(fileName + '.zip', zipBytes, downloadWarning);
 
     if (missing.length > 0) {
       return {
@@ -2333,9 +2337,19 @@ const DesignerGenerateCode = (() => {
   // which is careful never to assign/persist one just from being
   // previewed (only _collectBaseNames, i.e. actually generating code,
   // does that).
+  // generateZip is exposed for the Dwg Designer's own "Generate Code -
+  // Serial" (dwgArduinoExport.js's exportDwgAsZip), which wraps its drawing
+  // in a one-item TransientDesignerState and generates it HERE, so both
+  // Generate Code buttons emit the same pfodMainMenu/.ino code instead of
+  // two generators drifting apart. Arduino/C++ path only — it bypasses
+  // send()'s "Minimal C Code" branch, as the dwg export always has.
+  // @param {DesignerState} state
+  // @param {string|null} [downloadWarning] shown in the zip download popup
+  // @returns {{text: string, level: string}} status, see _triggerDownload
   return Object.freeze({
     send,
-    pinConstName:     (item, state) => _previewBaseName(item, state) + '_pin',
+    generateZip: _triggerDownload,
+    pinConstName:    (item, state) => _previewBaseName(item, state) + '_pin',
     chartPlotPinName: (item, plotNum, state) => _previewBaseName(item, state) + '_plot_' + plotNum + '_pin',
   });
 })();

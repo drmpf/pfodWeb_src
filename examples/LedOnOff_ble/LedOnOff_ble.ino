@@ -86,7 +86,13 @@ volatile size_t pfodBLESerial::rxHead = 0;
 volatile size_t pfodBLESerial::rxTail = 0;
 volatile uint8_t pfodBLESerial::rxBuffer[BLE_RX_MAX_LENGTH];
 const uint8_t pfodBLESerial::pfodEOF[1] = { (uint8_t)-1 };
-const char* pfodBLESerial::pfodCloseConnection = "{!}";
+// Injected into the rx buffer on disconnect (after pfodEOF) so the parser closes the connection.
+// The leading '}' is deliberate: the parser treats the byte just before '{' as the message's
+// dedup/seqNum char and drops a msg whose char equals the last accepted one. pfodEOF's init()
+// does NOT clear a stale seqNum left by a partial (e.g. retried) msg cut off by the disconnect,
+// so a plain "{!}" could be silently dropped as a duplicate. '}' is never a pfodWeb/pfodApp dedup
+// char, so it overwrites any stale seqNum and the {!} is always accepted.
+const char* pfodBLESerial::pfodCloseConnection = "}{!}";
 volatile bool pfodBLESerial::connected = false;
 
 #define SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  // UART service UUID
@@ -270,9 +276,10 @@ void pfodBLESerial::onConnect(BLEServer* serverPtr) {
 
 void pfodBLESerial::onDisconnect(BLEServer* serverPtr) {
   Serial.println("Disconnect");
-  // clear parser with -1 and insert {!} incase connection just lost
+  // clear parser with -1 and insert }{!} incase connection just lost (see pfodCloseConnection for why the leading })
   addReceiveBytes(bleSerial.pfodEOF, sizeof(pfodEOF));
-  addReceiveBytes((const uint8_t*)pfodCloseConnection, sizeof(pfodCloseConnection));
+  // strlen, not sizeof: pfodCloseConnection is a const char* so sizeof gives the pointer size
+  addReceiveBytes((const uint8_t*)pfodCloseConnection, strlen(pfodCloseConnection));
   serverPtr->getAdvertising()->start();
   connected = false;
   Serial.println("Start Advert");

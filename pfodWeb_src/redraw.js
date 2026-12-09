@@ -815,6 +815,13 @@ class Redraw {
         
         this.ctx.strokeStyle = backgroundColor;
 
+        // Dwg Designer preview only: collect items that fall fully or partly
+        // outside the top-level dwg (see _checkOffDwg) so a warning can be drawn
+        // over the preview once everything else is drawn.  null on every real
+        // connection (http/serial/ble/replay) and in the menu Designer, so
+        // nothing is checked or drawn there.
+        this._offDwgReports = (window.drawingViewer.connectionManager.protocol === 'dwgDesigner') ? [] : null;
+
         console.log(`[REDRAW] Drawing ${allUnindexedItems.length} merged unindexed items`);
         
         // Debug: log each unindexed item
@@ -872,7 +879,14 @@ class Redraw {
             this.drawItem(touchZone);
         });
 
-        
+        // Off-dwg warnings go last, after every unindexed item, indexed item
+        // and touchZone, so they are on top of everything, as an item with
+        // a very large index would be.
+        if (this._offDwgReports) {
+            this._drawOffDwgMessages(this._offDwgReports);
+        }
+        this._offDwgReports = null;
+
         console.log(`[REDRAW] Canvas redraw completed at ${new Date().toISOString()}`);
         console.log(`[REDRAW] Final item counts: ${allUnindexedItems.length} unindexed, ${sortedIndices.length} different indices`);
     }
@@ -905,9 +919,11 @@ class Redraw {
                 console.warn(`WARNING: ${item.type} item should be processed in pfodWeb.js and not passed to drawing layer!`);
                 return;
             }
-            
+
             // Save canvas state (including clipping)
             this.ctx.save();
+            // Set by drawLabel / drawValue to the box their text was drawn in
+            this._lastTextBox = null;
             
             // Apply clipping if clipRegion is provided and has valid properties
             if (item.clipRegion && typeof item.clipRegion.x === 'number' && typeof item.clipRegion.width === 'number') {
@@ -1017,11 +1033,188 @@ class Redraw {
                 default:
                     console.error(`ERROR: Unknown item type: ${item.type} - not supported by drawing layer!`);
             }
+
+            // Dwg Designer preview only (see redrawCanvasImpl).  Checked AFTER
+            // drawing so a label/value's measured text box (_lastTextBox) is known.
+            if (this._offDwgReports) {
+                this._checkOffDwg(item);
+            }
         } catch (error) {
             console.error(`Error drawing item of type ${item.type}:`, error);
         }
         
         // Restore canvas state (also removes clipping)
+        this.ctx.restore();
+    }
+
+    //========== off-dwg warnings (Dwg Designer preview only) ==========
+
+    // _offDwgBounds(item)
+    // The area an item covers, in dwg units after its transform (pushZero /
+    // insertDwg) — the same units as item.clipRegion.  Mirrors the geometry
+    // of the matching draw function.
+    // @param {object} item — a merged item as passed to drawItem (has transform)
+    // Called after the item is drawn, so a label/value's box is the one
+    // drawLabel / drawValue just measured (this._lastTextBox).
+    // @returns {{minX:number,minY:number,maxX:number,maxY:number}|null}
+    //   null for items that cover no area of their own (index placeholders,
+    //   insertDwg).
+    // Note: an arc is given its whole circle's box, so an arc whose sweep is
+    // off the dwg but whose circle overlaps it reports as partly outside.
+    _offDwgBounds(item) {
+        const t = item.transform;
+        const type = item.type.toLowerCase();
+        const xOffset = parseFloat(item.xOffset || 0);
+        const yOffset = parseFloat(item.yOffset || 0);
+        if (type === 'line') {
+            const x1 = t.x + xOffset * t.scale;
+            const y1 = t.y + yOffset * t.scale;
+            const x2 = x1 + parseFloat(item.xSize || 0) * t.scale;
+            const y2 = y1 + parseFloat(item.ySize || 0) * t.scale;
+            return { minX: Math.min(x1, x2), minY: Math.min(y1, y2), maxX: Math.max(x1, x2), maxY: Math.max(y1, y2) };
+        }
+        if (type === 'rectangle' || type === 'touchzone') {
+            // Same placement as drawRectangle / drawTouchZone
+            const xs = parseFloat(item.xSize) * t.scale;
+            const ys = parseFloat(item.ySize) * t.scale;
+            const centered = item.centered === 'true' || item.centered === true;
+            const w = Math.abs(xs);
+            const h = Math.abs(ys);
+            const startX = centered ? xOffset * t.scale + Math.min(xs, 0) - w / 2 : xOffset * t.scale + Math.min(xs, 0);
+            const startY = centered ? yOffset * t.scale + Math.min(ys, 0) - h / 2 : yOffset * t.scale + Math.min(ys, 0);
+            return { minX: t.x + startX, minY: t.y + startY, maxX: t.x + startX + w, maxY: t.y + startY + h };
+        }
+        if (type === 'circle' || type === 'arc') {
+            // Negative radius drawn as 0, as in drawCircle / drawArc
+            const r = Math.max(0, parseFloat(item.radius ?? 1)) * t.scale;
+            const cx = t.x + xOffset * t.scale;
+            const cy = t.y + yOffset * t.scale;
+            return { minX: cx - r, minY: cy - r, maxX: cx + r, maxY: cy + r };
+        }
+        if (type === 'label' || type === 'value') {
+            // Measured by drawLabel / drawValue as they drew it: the text's
+            // full width (per its align) and its full height, centred on
+            // its anchor, as drawn.
+            return this._lastTextBox;
+        }
+        return null;
+    }
+
+    // _checkOffDwg(item)
+    // Records the item in this._offDwgReports if it lies fully or partly
+    // outside the top-level dwg's area, i.e. the whole canvas (0,0 to the
+    // canvas size in dwg units).  An inserted dwg's own area is NOT used: an
+    // item outside its inserted dwg but still on the canvas is not reported.
+    // Only called from drawItem while this._offDwgReports is set (Dwg
+    // Designer preview), so the connection's adapter is the Dwg Designer's
+    // virtual device, which maps minted idx/cmd numbers back to the
+    // idxName/cmdName the user gave them.
+    // "Fully outside" includes an item that only touches the dwg's edge with
+    // an extent of its own (e.g. a vertical line ending exactly on y=0, which
+    // shows nothing); a zero-thickness line lying along the edge does not count.
+    // @param {object} item — visible merged item about to be drawn
+    _checkOffDwg(item) {
+        const b = this._offDwgBounds(item);
+        if (!b) return;
+        // Top-level dwg area in dwg units (scaleX/scaleY are canvas pixels
+        // per dwg unit, set from the top dwg's logical size)
+        const c = { x: 0, y: 0 };
+        const cx2 = this.canvas.width / this.canvas.scaleX;
+        const cy2 = this.canvas.height / this.canvas.scaleY;
+        const eps = 1e-6;
+        const overlapW = Math.min(b.maxX, cx2) - Math.max(b.minX, c.x);
+        const overlapH = Math.min(b.maxY, cy2) - Math.max(b.minY, c.y);
+        const fully = overlapW < -eps || overlapH < -eps
+            || (overlapW <= eps && (b.maxX - b.minX) > eps)
+            || (overlapH <= eps && (b.maxY - b.minY) > eps);
+        const partly = !fully && (b.minX < c.x - eps || b.minY < c.y - eps || b.maxX > cx2 + eps || b.maxY > cy2 + eps);
+        if (!fully && !partly) return;
+
+        // Named as in the designer: the idxName / cmdName, falling back to
+        // the wire idx / cmd only if this cycle minted no name for it.
+        const device = window.drawingViewer.connectionManager.adapter.device;
+        const type = item.type.toLowerCase();
+        // The message is drawn in three styled parts: item name (black bold),
+        // idx:/cmd: reference (black), and what is wrong (red).
+        let itemName;
+        let ref = '';
+        if (type === 'touchzone') {
+            itemName = 'touchZone';
+            ref = `cmd:${device.cmdNameFor(item.cmd) || item.cmd}`;
+        } else {
+            itemName = item.type;
+            if (item.idx && item.idx !== 'null') {
+                ref = `idx:${device.idxNameFor(item.idx) || item.idx}`;
+            }
+        }
+        const what = fully ? 'outside dwg' : 'partly outside dwg';
+        const segments = [{ text: itemName, color: '#000000', bold: true }];
+        if (ref) segments.push({ text: ' ' + ref, color: '#000000', bold: false });
+        segments.push({ text: ' ' + what, color: '#FF0000', bold: false });
+        // Where the item leaves the dwg: the point of the dwg's area nearest
+        // the item's centre.  The message is drawn there.
+        const midX = (b.minX + b.maxX) / 2;
+        const midY = (b.minY + b.maxY) / 2;
+        const report = {
+            segments: segments,
+            x: Math.min(Math.max(midX, c.x), cx2),
+            y: Math.min(Math.max(midY, c.y), cy2)
+        };
+        console.warn(`[OFF_DWG] ${segments.map(seg => seg.text).join('')}: item (${b.minX},${b.minY})..(${b.maxX},${b.maxY}), dwg area (${c.x},${c.y})..(${cx2},${cy2})`);
+        this._offDwgReports.push(report);
+    }
+
+    // _drawOffDwgMessages(reports)
+    // Draws each report's styled text segments in a white box near where its item leaves
+    // the dwg, kept wholly on the canvas.  Boxes that would overlap an earlier
+    // one are moved down (or up, when there is no room below) so all stay
+    // readable.  Text is 18 CSS px whatever the canvas scaling.
+    // @param {Array<{segments:Array<{text:string,color:string,bold:boolean}>,x:number,y:number}>} reports
+    //        — x/y in dwg units
+    _drawOffDwgMessages(reports) {
+        if (reports.length === 0) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const cssToCanvas = rect.width > 0 ? this.canvas.width / rect.width : 1;
+        const fontPx = Math.round(18 * cssToCanvas);
+        const pad = Math.round(4 * cssToCanvas);
+        const boxH = fontPx + 2 * pad;
+        const placed = [];
+        const overlaps = (r) => placed.some(p => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
+
+        this.ctx.save();
+        const fontFor = (seg) => `${seg.bold ? 'bold ' : ''}${fontPx}px sans-serif`;
+        const segWidth = (seg) => { this.ctx.font = fontFor(seg); return this.ctx.measureText(seg.text).width; };
+        this.ctx.textBaseline = 'top';
+        this.ctx.textAlign = 'left';
+        reports.forEach(report => {
+            const boxW = Math.ceil(report.segments.reduce((w, seg) => w + segWidth(seg), 0)) + 2 * pad;
+            const maxX = Math.max(0, this.canvas.width - boxW);
+            const maxY = Math.max(0, this.canvas.height - boxH);
+            const r = {
+                x: Math.min(Math.max(Math.round(report.x * this.canvas.scaleX - boxW / 2), 0), maxX),
+                y: Math.min(Math.max(Math.round(report.y * this.canvas.scaleY - boxH / 2), 0), maxY),
+                w: boxW,
+                h: boxH
+            };
+            let step = boxH + 1;
+            for (let i = 0; i < placed.length * 2 + 2 && overlaps(r); i++) {
+                if (r.y + step > maxY) step = -(boxH + 1); // no room below, go up
+                r.y = Math.min(Math.max(r.y + step, 0), maxY);
+            }
+            placed.push(r);
+            this.ctx.fillStyle = '#FFFFFF';
+            this.ctx.fillRect(r.x, r.y, r.w, r.h);
+            this.ctx.strokeStyle = '#FFFFFF';
+            this.ctx.lineWidth = 1;
+            this.ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+            let textX = r.x + pad;
+            report.segments.forEach(seg => {
+                this.ctx.font = fontFor(seg);
+                this.ctx.fillStyle = seg.color;
+                this.ctx.fillText(seg.text, textX, r.y + pad);
+                textX += this.ctx.measureText(seg.text).width;
+            });
+        });
         this.ctx.restore();
     }
 
@@ -1163,6 +1356,9 @@ class Redraw {
         );
         const totalHeight = lineHeights.reduce((s, h) => s + h, 0);
         let lineY = canvasY - totalHeight / 2 + lineHeights[0] / 2;
+        // Horizontal extent of all lines, for the Dwg Designer off-dwg check
+        let textMinX = canvasX;
+        let textMaxX = canvasX;
 
         lines.forEach((lineSegs, li) => {
             // Measure each segment width (also sets ctx.font for later drawing).
@@ -1178,6 +1374,8 @@ class Redraw {
             let curX = align === 'center' ? canvasX - totalW / 2
                      : align === 'right'  ? canvasX - totalW
                      :                      canvasX;
+            textMinX = Math.min(textMinX, curX);
+            textMaxX = Math.max(textMaxX, curX + totalW);
 
             for (const { seg, font, segFS, w } of measured) {
                 this.ctx.font      = font;
@@ -1196,6 +1394,14 @@ class Redraw {
                 lineY += (lineHeights[li] + lineHeights[li + 1]) / 2;
             }
         });
+
+        // The box the text was drawn in, in dwg units (see _offDwgBounds)
+        this._lastTextBox = {
+            minX: textMinX / this.canvas.scaleX,
+            maxX: textMaxX / this.canvas.scaleX,
+            minY: (canvasY - totalHeight / 2) / this.canvas.scaleY,
+            maxY: (canvasY + totalHeight / 2) / this.canvas.scaleY
+        };
 
         console.log(`[DRAWING_LABEL] Label drawn: "${rawText}" at (${canvasX}, ${canvasY})`);
     }
@@ -1267,6 +1473,9 @@ class Redraw {
         );
         const totalHeight = lineHeights.reduce((s, h) => s + h, 0);
         let lineY = canvasY - totalHeight / 2 + lineHeights[0] / 2;
+        // Horizontal extent of all lines, for the Dwg Designer off-dwg check
+        let textMinX = canvasX;
+        let textMaxX = canvasX;
 
         lines.forEach((lineSegs, li) => {
             const measured = lineSegs.map(seg => {
@@ -1281,6 +1490,8 @@ class Redraw {
             let curX = align === 'center' ? canvasX - totalW / 2
                      : align === 'right'  ? canvasX - totalW
                      :                      canvasX;
+            textMinX = Math.min(textMinX, curX);
+            textMaxX = Math.max(textMaxX, curX + totalW);
 
             for (const { seg, font, segFS, w } of measured) {
                 this.ctx.font      = font;
@@ -1299,6 +1510,14 @@ class Redraw {
                 lineY += (lineHeights[li] + lineHeights[li + 1]) / 2;
             }
         });
+
+        // The box the text was drawn in, in dwg units (see _offDwgBounds)
+        this._lastTextBox = {
+            minX: textMinX / this.canvas.scaleX,
+            maxX: textMaxX / this.canvas.scaleX,
+            minY: (canvasY - totalHeight / 2) / this.canvas.scaleY,
+            maxY: (canvasY + totalHeight / 2) / this.canvas.scaleY
+        };
 
         console.log(`[DRAWING_VALUE] Value drawn: "${displayText}" at (${canvasX}, ${canvasY})`);
     }
@@ -1535,13 +1754,12 @@ class Redraw {
     }
 
     // Draw a touch zone (for debugging/visualization)
+    // Only drawn when window.SHOW_TOUCHZONES is true -- set from the ?touchZone(s)
+    // or ?touchZone(s)Enlarged URL parameter / "Display Touchzone outlines in Dwgs" checkbox (pfodWeb.js,
+    // pfodCommon.html), and forced on by the Designer's dwg editing previews.
     drawTouchZone(item) {
-      if (typeof DEBUG === 'undefined') {
-        // assume debugging
-      } else {
-        if ((DEBUG === false) || (DEBUG === 'false')) {
-          return;
-        } // continue if not false
+      if (!window.SHOW_TOUCHZONES) {
+        return;
       }
       console.log('[DRAWING_TOUCHZONE] Drawing touchZone - Raw item:', JSON.stringify(item));
         
@@ -1641,7 +1859,7 @@ class Redraw {
             console.log(`[DRAWING_TOUCHZONE] TouchZone after canvas scaling: x=${scaledX}, y=${scaledY}, width=${scaledWidth}, height=${scaledHeight}`);
 
             // The outline is the touchZone as sent, unless the page URL has
-            // ?enlargedTouchZones (window.PFOD_ENLARGED_TOUCHZONES, set in
+            // ?touchZoneEnlarged (window.PFOD_ENLARGED_TOUCHZONES, set in
             // pfodCommon.html).  Then it is the area that actually responds
             // to a touch: the zone enlarged by colPixelsHalf9mm /
             // rowPixelsHalf9mm on every side, clipped to the canvas — as
