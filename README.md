@@ -22,7 +22,7 @@ To control/monitor your microprocessor you need to use the **pfodParser library*
 a full working copy of pfodWeb with docs and extras. Download the pfodParser library, from [pfodParser.zip](https://www.forward.com.au/pfod/pfodParserLibraries/pfodParser.zip) 
 or [github](https://github.com/drmpf/pfodParser/releases) or install via the Arduino Library manager. Then go to the pfodParser/pfodWeb directory and open pfodWeb.html in your web browser.
 
-The pfodParser library includes [pfodParserCPP and pfodParserC libraries](https://www.forward.com.au/pfodpfod/pfodWeb/nonArduino/index.html) for non-Arduino based microprocessors. 
+The pfodParser library includes [pfodParserCPP and pfodParserC libraries](https://www.forward.com.au/pfod/pfodWeb/nonArduino/index.html) for non-Arduino based microprocessors. 
 The pfodWeb Designer has the associated **Non-Arduino CPP Code** 
 and **Minimal C code - Serial**  targets that generates the appropiate code.
 
@@ -79,7 +79,7 @@ pfodWeb includes a built-in Designer that lets you create menus and sub-meus of 
 - [Designing menus / sub-menus and charts](https://www.forward.com.au/pfod/ArduinoProgramming/DataDisplay/index.html) – uses Arduino UNO
 - [Charting Streaming Raw CSV data](https://www.forward.com.au/pfod/pfodWeb/Charting/index.html) - no menu or pfodParser needed, uses Pi-Pico in examples, but also works with Arduino UNO or higher via Serial
 - [pfodWeb Dwg Designer GUI Tutorials](https://www.forward.com.au/pfod/pfodWeb/Designer/index.html) - designs interactive GUI's, uses Arduino Mega or higher. The simple examples also work with Arduino UNO
-- [pfodWeb UI Designer and Code Generator for Non-Arduino Microprocessors](https://www.forward.com.au/pfodpfod/pfodWeb/nonArduino/index.html) - for
+- [pfodWeb UI Designer and Code Generator for Non-Arduino Microprocessors](https://www.forward.com.au/pfod/pfodWeb/nonArduino/index.html) - for
  non-Arduino SDK frameworks
 
 ## Documentation
